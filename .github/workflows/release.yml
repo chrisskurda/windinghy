@@ -7,6 +7,8 @@ permissions:
   contents: write
 jobs:
   release:
+    # GitHub only: `gh release create` talks to GitHub. On Gitea (git.skurda.org) the tag itself is the release.
+    if: github.server_url == 'https://github.com'
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4

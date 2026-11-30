@@ -5,6 +5,7 @@ on:
   pull_request:
 jobs:
   check:
+    # On git.skurda.org this label is served by a gitea-runner on the owner's Mac in host mode (label "macos-latest:host").
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
