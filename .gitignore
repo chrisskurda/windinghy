@@ -15,3 +15,7 @@ host/menubar/windinghy-menubar
 
 # RoboDinghy helper APK build output (guest-android/build.sh) incl. debug keystore
 /guest-android/build/
+
+# gitea-runner registration (credentials)
+/.runner
+/.runner.lock
