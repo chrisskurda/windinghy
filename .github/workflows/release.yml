@@ -1,0 +1,34 @@
+name: Release
+# Push a tag made by scripts/release.sh: vX.Y.Z (WinDinghy) or robodinghy-vX.Y.Z (RoboDinghy).
+on:
+  push:
+    tags: ["v*", "robodinghy-v*"]
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Gate, including that the tag matches the version and CHANGELOG
+        run: scripts/check.sh --tag "$GITHUB_REF_NAME"
+      - name: Release notes from CHANGELOG.md
+        run: |
+          v="${GITHUB_REF_NAME#robodinghy-}"; v="${v#v}"
+          awk -v a="## [$v]" -v b="## [RoboDinghy $v]" '
+            index($0,a)==1 || index($0,b)==1 {f=1; next}
+            /^## \[/ {f=0}
+            f' CHANGELOG.md > notes.md
+          test -s notes.md
+      - name: Create the GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          case "$GITHUB_REF_NAME" in
+            robodinghy-v*) title="RoboDinghy ${GITHUB_REF_NAME#robodinghy-v}" ;;
+            *)             title="WinDinghy ${GITHUB_REF_NAME#v}" ;;
+          esac
+          gh release create "$GITHUB_REF_NAME" --title "$title" --notes-file notes.md --verify-tag
