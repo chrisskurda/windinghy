@@ -8,6 +8,12 @@ bumps may include breaking changes).
 
 ## [Unreleased]
 
+### Added
+- Setup (both apps): choose where the VM lives (`--location <folder>` / Customize → Location), with free-space and external-drive warnings; a disk-space check runs before anything is downloaded.
+- RoboDinghy: install a custom system image (`--image-dir <folder>` for an unzipped emulator build such as LineageOS, or `--image <sdk id>`), behind an explicit "unsupported" confirmation in Customize.
+- Moving the VM (and its snapshots) from Storage & Backup now confirms first, shows free space, and warns about external drives; `vm move` refuses a drive that isn't connected instead of creating the folder on the Mac's disk.
+- "Drive not connected" is reported as such instead of "No VM yet".
+
 ## [0.3.0] - 2026-11-25
 
 The everyday-use release: USB sharing, Run as Administrator, VM power settings (save, pause, auto-start), account controls, reset & uninstall, and enforced folder redirection.

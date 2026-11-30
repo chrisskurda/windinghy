@@ -203,7 +203,10 @@ final class AppStore: ObservableObject {
     // first-run setup
     @Published var setupPhase: SetupPhase? = nil
     @Published var setupEdition: String = ConfigFile.string("edition", "play")
-    @Published var setupImage: String = ConfigFile.string("image", "")   // advanced: custom SDK image id
+    @Published var setupImage: String = ConfigFile.string("image", "")   // custom image: an SDK package id, or a folder (starts with "/" or "~")
+    @Published var setupUseCustomImage = false      // the "unsupported" box in Customize
+    @Published var setupUnderstandsUnsupported = false
+    @Published var setupLocation: String = ""       // "" = the default folder; else where the VM goes
     @Published var licencesAccepted = false
 
     static let debugSetup = CommandLine.arguments.contains { $0.hasPrefix("--setup=") }
@@ -500,7 +503,10 @@ final class AppStore: ObservableObject {
         var args = ["setup", "--progress", "--accept-licences", "--edition", setupEdition,
                     "--ram", "\(ramGB * 1024)", "--cpus", "\(cores)", "--disk", "\(diskGB)"]
         let image = setupImage.trimmingCharacters(in: .whitespaces)
-        if advanced && !image.isEmpty { args += ["--image", image] }
+        if setupUseCustomImage && setupUnderstandsUnsupported && !image.isEmpty {
+            args += [image.hasPrefix("/") || image.hasPrefix("~") ? "--image-dir" : "--image", image, "--allow-unsupported"]
+        }
+        if !setupLocation.isEmpty { args += ["--location", setupLocation] }
         // onLine runs on the pipe's reader thread and done on main: keep the tail behind a lock.
         let lock = NSLock()
         var tail: [String] = []

@@ -32,8 +32,10 @@ import { makeAppManagement } from "../common/permissions.mjs";
 import * as L from "../common/launchers.mjs";
 import { loadCompat, aboutRow, printAbout } from "../common/about.mjs";
 import { makeDoctor } from "../common/doctor.mjs";
+import { expandPath, locationInfo, locationProblem, externalNotice, spaceNeeds } from "../common/storage.mjs";
 
 const { VERSION, NAME, CLI, CONFIG_DIR, CONFIG_PATH, LOG_DIR } = P;
+const GB = 1024 ** 3;
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 // host/android/ in a checkout; Contents/Resources/android/ in the app bundle.
@@ -215,11 +217,18 @@ const helperApk = () => APPS.findHelperApk([
 
 const appsCachePath = () => path.join(CONFIG_DIR, "apps-cache.json");   // package -> label, from the last sync
 
+// "No VM yet" is the wrong thing to say (and "setup" the wrong advice) when the VM is on a drive that isn't plugged in.
+function noVmMessage(cfg) {
+    const info = locationInfo(AVD.vmDir(cfg));
+    if (info.missingVolume) return `The ${NAME} Android VM is on ${info.volume}, which isn't connected. Connect the drive and try again. (To use a different location, see: ${CLI} vm move <folder>.)`;
+    return `No ${NAME} Android VM yet. Run: ${CLI} setup`;
+}
+
 // ---------- the VM, booted ----------
 
 // Start Android if needed and wait until it has finished booting. Throws with the reason.
 async function ensureBooted(cfg, { quiet = false, progress = () => {} } = {}) {
-    if (!AVD.exists(cfg)) throw new Error(`No ${NAME} Android VM yet. Run: ${CLI} setup`);
+    if (!AVD.exists(cfg)) throw new Error(noVmMessage(cfg));
     if (AVD.isRunning(cfg) && AVD.isPaused(cfg)) { AVD.resume(cfg); if (!quiet) say("Resumed."); }
     if (!AVD.isRunning(cfg)) {
         const { restoring } = AVD.start(cfg);
@@ -291,7 +300,7 @@ function statusInfo(cfg) {
 function cmdStatus(cfg, json) {
     const s = statusInfo(cfg);
     if (json) { console.log(JSON.stringify(s)); return; }
-    if (!s.exists) { say(`No ${NAME} Android VM yet. Run: ${CLI} setup`); return; }
+    if (!s.exists) { say(noVmMessage(cfg)); return; }
     say(`Android (${s.edition}, ${s.image}): ${s.running ? (s.paused ? "paused" : s.booted ? `running, Android ${s.android}` : "starting") : s.saved ? "stopped, with its state saved" : "stopped"}`);
     if (s.running) say(`  emulator pid ${s.pid}  CPU ${s.cpu ?? "?"}%  RAM ${s.ramMB ?? "?"} MB  serial ${s.serial}`);
     say(`  windows open: ${s.appsOpen}`);
@@ -526,14 +535,49 @@ async function cmdSetup(cfg, args) {
     progress(2, "Preparing…");
     const edition = optValue(args, "--edition", null);
     if (edition !== null && !ENUMS.edition.includes(edition)) throw new Error(`Usage: ${CLI} setup [--edition play|aosp]`);
-    const image = optValue(args, "--image", null);
+    // --allow-unsupported is the app's "I understand" checkbox for a custom image: it switches advanced mode on.
+    const image = optValue(args, "--image", null), imageFolder = optValue(args, "--image-dir", null);
+    if (image && imageFolder) throw new Error("Use either --image <sdk package id> or --image-dir <folder>, not both.");
+    if ((image || imageFolder) && hasFlag(args, "--allow-unsupported")) cfg.advanced = "on";
     if (image) { needAdvanced(cfg, "A custom system image"); cfg.image = image; }
+    if (imageFolder) needAdvanced(cfg, "A custom system image");
+    const location = optValue(args, "--location", null);
+    if (location !== null) {
+        const dest = expandPath(location);
+        const bad = vmDirProblem(location);
+        if (bad || !dest) throw new Error(bad || "--location takes a folder");
+        if (AVD.exists(cfg) && dest !== AVD.vmDir(cfg)) throw new Error(`The Android VM already lives in ${AVD.vmDir(cfg)}. Move it with: ${CLI} vm move <folder>`);
+        cfg.vmDir = dest === P.VM_DIR ? "" : dest;
+    }
     if (edition) { if (AVD.exists(cfg) && edition !== cfg.edition) throw new Error(`An Android VM (${cfg.edition}) already exists. Switch with: ${CLI} edition ${edition}`); cfg.edition = edition; }
     const ram = optValue(args, "--ram", null), cpus = optValue(args, "--cpus", null), disk = optValue(args, "--disk", null);
     if (ram !== null) { const n = Number(ram); if (!(n > 0)) throw new Error("--ram takes megabytes, e.g. --ram 4096"); cfg.vmRamGB = Math.max(AVD.MIN_RAM_GB, Math.round(n >= 64 ? n / 1024 : n)); }
     if (cpus !== null) { const n = Number(cpus); if (!Number.isInteger(n) || n < 1 || n > 16) throw new Error("--cpus takes 1 to 16"); cfg.vmCpus = n; }
     if (disk !== null) { const n = Number(disk); if (!Number.isInteger(n) || n < 8) throw new Error("--disk takes gigabytes (at least 8)"); cfg.vmDiskGB = n; }
+    // Fail now, with the numbers, not after a 3 GB download: the drive is there, writable and big enough.
+    if (!AVD.exists(cfg)) {
+        const local = imageFolder ? SDK.findLocalImage(expandPath(imageFolder)) : null;
+        if (imageFolder && !local) throw new Error(`${imageFolder} doesn't hold a system image: expected a folder with system.img (an extracted emulator build, e.g. LineageOS's "emulator" zip for arm64).`);
+        const problem = locationProblem(AVD.vmDir(cfg));
+        if (problem) throw new Error(`Can't put the Android VM in ${AVD.vmDir(cfg)}. ${problem}`);
+        const sdkBytes = local ? local.bytes + GB : SDK.missingPackages(cfg).length ? 4 * GB : 0;
+        const space = spaceNeeds([
+            { dir: AVD.vmDir(cfg), bytes: (cfg.vmDiskGB + 2) * GB, what: `the Android VM (${cfg.vmDiskGB} GB of storage)` },
+            ...(sdkBytes ? [{ dir: SDK.sdkRoot(cfg), bytes: sdkBytes, what: "the Android system image" }] : []),
+        ]);
+        if (!space.ok) throw new Error(space.message);
+        const notice = externalNotice(AVD.vmDir(cfg), NAME);
+        if (notice) say(`WARN: ${notice}`);
+    }
     saveConfig(cfg);
+
+    if (imageFolder && !AVD.exists(cfg)) {
+        stepSay("Adding your custom system image (unsupported)");
+        progress(3, "Adding your system image…");
+        cfg.image = SDK.installLocalImage(cfg, expandPath(imageFolder), { api: optValue(args, "--api", ""), say });
+        saveConfig(cfg);
+    }
+    if (cfg.image) say(`WARN: ${cfg.image} is a custom system image. It isn't supported: it may not boot, and ${NAME} can't help if it doesn't. Switch back to a supported edition any time: ${CLI} vm destroy --yes, then ${CLI} setup --edition play.`);
 
     stepSay("Checking scrcpy (app windows)");
     progress(4, "Checking tools…");
@@ -713,6 +757,10 @@ function vmMove(cfg, dest) {
     dest = expand(dest);
     const from = AVD.files(cfg);
     if (dest === from.dir) { say("The VM is already there."); return; }
+    const bad = locationProblem(dest);
+    if (bad) throw new Error(`Can't use ${dest} for the VM. ${bad}`);
+    const notice = externalNotice(dest, NAME);
+    if (notice) say(`WARN: ${notice}`);
     if (!AVD.exists(cfg)) { cfg.vmDir = dest; saveConfig(cfg); say(`New VM location set: ${dest}`); return; }
     if (fs.existsSync(path.join(dest, "avd", `${P.AVD_NAME}.avd`))) throw new Error(`There's already a ${NAME} VM in ${dest}.`);
     if (dest.startsWith(from.dir + path.sep)) throw new Error(`Can't move the VM into its own folder (${from.dir}).`);
@@ -812,7 +860,7 @@ async function withRunningVm(cfg, why, fn) {
 
 async function cmdVm(cfg, args) {
     const sub = args[0] ?? "status";
-    const needVm = () => { if (!AVD.exists(cfg)) throw new Error(`No ${NAME} Android VM yet. Run: ${CLI} setup`); };
+    const needVm = () => { if (!AVD.exists(cfg)) throw new Error(noVmMessage(cfg)); };
     switch (sub) {
         case "move": return vmMove(cfg, args[1]);
         case "export": return vmExport(cfg, args[1]);
@@ -850,7 +898,7 @@ async function cmdVm(cfg, args) {
             return;
         }
         case "status": {
-            if (!AVD.exists(cfg)) { say(`No ${NAME} Android VM yet. Run: ${CLI} setup`); return; }
+            if (!AVD.exists(cfg)) { say(noVmMessage(cfg)); return; }
             const f = AVD.files(cfg);
             const saved = AVD.hasState(cfg) && !AVD.isRunning(cfg) ? (() => { try { const m = JSON.parse(fs.readFileSync(f.stateMeta, "utf8")); return `saved ${new Date(m.savedAt).toLocaleString()} (${(m.bytes / 1e9).toFixed(1)} GB)`; } catch { return "saved"; } })() : null;
             say(`${NAME} VM: ${AVD.isRunning(cfg) ? (AVD.isPaused(cfg) ? `paused (pid ${AVD.pidOf(cfg)})` : `running (pid ${AVD.pidOf(cfg)})`) : (saved ? `stopped, with its state ${saved}` : "stopped")}`);
@@ -1115,7 +1163,8 @@ function cmdUpdate() {
 const HELP = `${CLI} — ${NAME} ${VERSION}: Android apps on your Mac
 
 Usage:
-  ${CLI} setup [--edition play|aosp] [--accept-licences] [--ram MB] [--cpus n] [--disk GB] [--progress]
+  ${CLI} setup [--edition play|aosp] [--accept-licences] [--ram MB] [--cpus n] [--disk GB] [--location <folder>] [--progress]
+               [--image <sdk package id> | --image-dir <folder> [--api N]] [--allow-unsupported]
                               install Google's Android Emulator + image, create and boot the VM, add your apps
   ${CLI} status [--json]       the Android VM: running, booted, windows open, health
   ${CLI} sync                  generate ~/Applications/${NAME}/*.app launchers (one per Android app)

@@ -157,11 +157,9 @@ final class ToolsStore: ObservableObject {
     // ---------- storage & backup ----------
 
     func moveVM() {
-        let panel = NSOpenPanel()
-        panel.canChooseDirectories = true; panel.canChooseFiles = false; panel.canCreateDirectories = true
-        panel.prompt = "Move Here"; panel.message = "Choose where \(Product.os) should live (an external drive works)."
-        guard panel.runModal() == .OK, let url = panel.url else { return }
-        run("Moving \(Product.os)…", ["vm", "move", url.appendingPathComponent("\(Product.name) VM").path], "Moved.")
+        guard let dest = VMLocation.choose(message: "Choose where \(Product.os) should live (an external drive works, but it has to be connected whenever \(Product.os) runs).", prompt: "Choose", folderName: "\(Product.name) VM"),
+              VMLocation.confirmMove(product: Product.name, os: Product.os, to: dest) else { return }
+        run("Moving \(Product.os)…", ["vm", "move", dest], "Moved.")
     }
 
     func exportVM() {
@@ -421,6 +419,7 @@ struct StorageView: View {
                     Spacer()
                     Button("Move…") { tools.moveVM() }.disabled(tools.storageBusy != nil)
                 }
+                LocationNotice(path: store.cfg.vmDir, product: Product.name)
             } header: { Text("Where \(Product.os) lives") } footer: {
                 Text("Moving shuts \(Product.os) down first. An external drive works, but it has to be connected whenever \(Product.os) runs.").font(.system(size: 12)).foregroundStyle(.secondary)
             }

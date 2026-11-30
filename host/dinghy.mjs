@@ -38,6 +38,7 @@ import { makeAppManagement } from "./common/permissions.mjs";
 import * as L from "./common/launchers.mjs";
 import { loadCompat as loadCompatIn, capture, printAbout } from "./common/about.mjs";
 import { makeDoctor } from "./common/doctor.mjs";
+import { expandPath, locationProblem, externalNotice, spaceNeeds } from "./common/storage.mjs";
 
 // Single source of truth for the WinDinghy version. Release: bump this,
 // move CHANGELOG "Unreleased" entries under the new version, tag vX.Y.Z.
@@ -1234,6 +1235,19 @@ async function vmCreate(cfg, args) {
     progress(2, "Preparing…");
     const gb = Number(opt("--disk", 40)), ramMB = Number(opt("--ram", 4096)), cpus = Number(opt("--cpus", 4));
     if (VM.exists(cfg)) throw new Error("A WinDinghy VM already exists. Use: dinghy vm start   (or dinghy vm destroy --yes to start over)");
+    // Choose where the VM goes, and fail now (not after a 6 GB download) if the drive isn't there or is too small.
+    const location = opt("--location", null);
+    if (location !== null) {
+        const dest = expandPath(location);
+        if (!dest) throw new Error("--location takes a folder");
+        cfg.vmDir = dest;
+    }
+    const problem = locationProblem(VM.vmDir(cfg));
+    if (problem) throw new Error(`Can't put the Windows VM in ${VM.vmDir(cfg)}. ${problem}`);
+    const space = spaceNeeds([{ dir: VM.vmDir(cfg), bytes: (Math.min(gb, 30) + 2) * 1024 ** 3, what: "the Windows VM" }]);
+    if (!space.ok) throw new Error(space.message);
+    const notice = externalNotice(VM.vmDir(cfg), "WinDinghy");
+    if (notice) say(`WARN: ${notice}`);
 
     stepSay("Checking QEMU");
     if (!VM.tools().ok) {
@@ -1349,6 +1363,10 @@ function vmMove(cfg, dest) {
     dest = path.resolve(dest.replace(/^~(?=\/|$)/, os.homedir()));
     const from = VM.vmDir(cfg);
     if (dest === from) { say("The VM is already there."); return; }
+    const bad = locationProblem(dest);
+    if (bad) throw new Error(`Can't use ${dest} for the VM. ${bad}`);
+    const notice = externalNotice(dest, "WinDinghy");
+    if (notice) say(`WARN: ${notice}`);
     if (!VM.exists(cfg)) { cfg.vmDir = dest; saveConfig(cfg); say(`New VM location set: ${dest}`); return; }
     if (fs.existsSync(path.join(dest, "disk.qcow2"))) throw new Error(`There's already a VM disk in ${dest}.`);
     say("Shutting down Windows...");
@@ -1487,7 +1505,7 @@ async function vmReinstall(cfg, args) {
     if (wasUser) keychainDelete(wasUser);
     const forward = ["--progress", "--allow-untested"].filter(a => args.includes(a));
     const pass = [];
-    for (const k of ["--iso", "--user", "--disk", "--ram", "--cpus", "--key"]) { const i = args.indexOf(k); if (i >= 0) pass.push(k, args[i + 1]); }
+    for (const k of ["--iso", "--user", "--disk", "--ram", "--cpus", "--key", "--location"]) { const i = args.indexOf(k); if (i >= 0) pass.push(k, args[i + 1]); }
     if (!pass.includes("--user") && validWindowsUser(wasUser)) pass.push("--user", wasUser);
     if (!pass.includes("--disk")) pass.push("--disk", String(cfg.vmDiskGB || 64));
     if (!pass.includes("--ram")) pass.push("--ram", String((cfg.vmRamGB || 6) * 1024));

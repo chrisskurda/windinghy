@@ -248,11 +248,9 @@ final class ToolsStore: ObservableObject {
     // ---------- storage & backup ----------
 
     func moveVM() {
-        let panel = NSOpenPanel()
-        panel.canChooseDirectories = true; panel.canChooseFiles = false; panel.canCreateDirectories = true
-        panel.prompt = "Move Here"; panel.message = "Choose where the Windows disk should live (an external drive works)."
-        guard panel.runModal() == .OK, let url = panel.url else { return }
-        run("Moving Windows…", ["vm", "move", url.appendingPathComponent("WinDinghy VM").path], "Moved.")
+        guard let dest = VMLocation.choose(message: "Choose where the Windows disk should live (an external drive works, but it has to be connected whenever Windows runs).", prompt: "Choose", folderName: "WinDinghy VM"),
+              VMLocation.confirmMove(product: "WinDinghy", os: "Windows", to: dest) else { return }
+        run("Moving Windows…", ["vm", "move", dest], "Moved.")
     }
 
     func exportVM() {
@@ -543,6 +541,7 @@ struct StorageView: View {
                     Spacer()
                     Button("Move…") { tools.moveVM() }.disabled(tools.storageBusy != nil)
                 }
+                LocationNotice(path: ConfigFile.string("vmDir", "~/Library/Application Support/WinDinghy/vm"), product: "WinDinghy")
             } header: { Text("Where Windows lives") } footer: {
                 Text("Moving shuts Windows down first. An external drive works, but it has to be connected whenever Windows runs.").font(.system(size: 12)).foregroundStyle(.secondary)
             }

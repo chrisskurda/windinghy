@@ -152,6 +152,7 @@ final class AppStore: ObservableObject {
     @Published var setupUser: String = NSUserName().filter { $0.isLetter || $0.isNumber || "._- ".contains($0) }
     @Published var setupPassword: String = ""   // empty = a random one (shown later in Account & Activation)
     @Published var setupISO: String? = nil   // nil = find in ~/Downloads
+    @Published var setupLocation: String = ""   // "" = the default folder; else where the VM goes
 
     static let debugSetup = CommandLine.arguments.contains { $0.hasPrefix("--setup=") }
     private var timer: Timer?
@@ -457,6 +458,7 @@ final class AppStore: ObservableObject {
         args += ["--user", setupUser.isEmpty ? "WinDinghy" : setupUser, "--fullname", NSFullUserName()]
         if allowUntested { args.append("--allow-untested") }
         if let iso = setupISO { args += ["--iso", iso] }
+        if !setupLocation.isEmpty { args += ["--location", setupLocation] }
         var env: [String: String] = [:]
         if !setupPassword.isEmpty { env["WINDINGHY_PASSWORD"] = setupPassword }
         var tail: [String] = []

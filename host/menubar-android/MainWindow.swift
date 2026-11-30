@@ -590,6 +590,10 @@ struct GeneralView: View {
 struct SetupView: View {
     @EnvironmentObject var store: AppStore
 
+    var setupLocationShown: String {
+        (store.setupLocation.isEmpty ? store.cfg.vmDir : store.setupLocation).replacingOccurrences(of: NSHomeDirectory(), with: "~")
+    }
+
     var body: some View {
         ZStack {
             Rectangle().fill(.background)
@@ -627,8 +631,9 @@ struct SetupView: View {
             Button { store.beginSetup() } label: { Text("Set Up \(Product.os)").font(.system(size: 15, weight: .semibold)).padding(.horizontal, 28) }
                 .buttonStyle(.borderedProminent).controlSize(.large).disabled(!store.licencesAccepted)
             Button("Customize…") { store.setupPhase = .customize }.buttonStyle(.link)
-            Text("Downloads about 2–3 GB. Needs \(store.diskGB + 6) GB free disk space.")
+            Text("Downloads about 2–3 GB. Needs \(store.diskGB + 6) GB free disk space. Pick another location or a custom image in Customize.")
                 .font(.system(size: 11)).foregroundStyle(.secondary)
+            if !store.setupLocation.isEmpty { LocationNotice(path: store.setupLocation, needGB: Double(store.diskGB + 2), product: Product.name) }
             Text("Independent project: not affiliated with or endorsed by Google. Android is a trademark of Google LLC.")
                 .font(.system(size: 10)).foregroundStyle(.tertiary)
         case .customize?:
@@ -644,18 +649,44 @@ struct SetupView: View {
                           display: "\(store.ramGB) GB", note: "3 GB suits most apps.")
                 SliderRow(title: "Storage", value: $store.diskGB, range: 8...64, step: 4,
                           display: "\(store.diskGB) GB", note: "Space for apps and their data.")
-                if store.advanced {
-                    TextField("Custom system image (SDK package id)", text: $store.setupImage)
-                        .font(.system(size: 12, design: .monospaced))
+                HStack { Text("\(Product.os) version"); Spacer(); Text(store.setupUseCustomImage ? "Custom image" : "\(Product.os) 17 · API \(store.cfg.apiLevel) · ARM64").foregroundStyle(.secondary) }
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack {
+                        Text("Location")
+                        Spacer()
+                        Text(setupLocationShown).font(.system(size: 12, design: .monospaced)).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+                        Button("Choose…") {
+                            if let p = VMLocation.choose(message: "Choose where \(Product.os) should live. An external drive works, but it has to be connected whenever \(Product.os) runs.", prompt: "Choose", folderName: "\(Product.name) VM") { store.setupLocation = p }
+                        }
+                        if !store.setupLocation.isEmpty { Button("Default") { store.setupLocation = "" } }
+                    }
+                    LocationNotice(path: store.setupLocation.isEmpty ? store.cfg.vmDir : store.setupLocation, needGB: Double(store.diskGB + 2), product: Product.name)
                 }
-                HStack { Text("\(Product.os) version"); Spacer(); Text("\(Product.os) 17 · API \(store.cfg.apiLevel) · ARM64").foregroundStyle(.secondary) }
+                VStack(alignment: .leading, spacing: 6) {
+                    Toggle("Use a custom system image (unsupported)", isOn: $store.setupUseCustomImage)
+                    if store.setupUseCustomImage {
+                        HStack {
+                            TextField("Folder with system.img, or an SDK package id", text: $store.setupImage)
+                                .font(.system(size: 12, design: .monospaced))
+                            Button("Choose Folder…") {
+                                let panel = NSOpenPanel()
+                                panel.canChooseDirectories = true; panel.canChooseFiles = false
+                                panel.message = "Choose the folder an Android emulator build was unzipped to (it contains system.img)."
+                                if panel.runModal() == .OK, let u = panel.url { store.setupImage = u.path }
+                            }
+                        }
+                        note("For builds such as LineageOS (the arm64 emulator zip) or a microG image. They aren't supported: they may not boot, apps may misbehave, and \(Product.name) can't help fix them. Google Play and AOSP are the supported choices.", warn: true)
+                        Toggle("I understand this isn't supported", isOn: $store.setupUnderstandsUnsupported)
+                    }
+                }
             }
-            .formStyle(.grouped).frame(height: store.advanced ? 380 : 340)
+            .formStyle(.grouped).frame(height: store.setupUseCustomImage ? 560 : 430)
             .multilineTextAlignment(.leading)
             licenceToggle
             HStack {
                 Button("Back") { store.setupPhase = .welcome }
-                Button("Install") { store.beginSetup() }.buttonStyle(.borderedProminent).disabled(!store.licencesAccepted)
+                Button("Install") { store.beginSetup() }.buttonStyle(.borderedProminent)
+                    .disabled(!store.licencesAccepted || (store.setupUseCustomImage && (!store.setupUnderstandsUnsupported || store.setupImage.trimmingCharacters(in: .whitespaces).isEmpty)))
             }
         case .installing(let pct, let title)?:
             Text(title).font(.system(size: 22, weight: .bold))

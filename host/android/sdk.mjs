@@ -25,6 +25,9 @@
 //   ensureJava({ say })         installs Homebrew openjdk if no JDK is found; returns the JDK home
 //   ensureScrcpy({ say })       installs Homebrew scrcpy if missing; returns tools().scrcpy
 //   emulatorVersion(t), adbVersion(t), scrcpyVersion(t)  version strings or null
+//   findLocalImage(folder)      the folder (or its one subfolder) holding a system image: { dir, files, bytes, props } or null
+//   installLocalImage(cfg, folder, { api, say })  copies a user-supplied system image (e.g. an extracted LineageOS
+//                               emulator build) into the SDK as a custom package; returns its SDK package id
 
 import fs from "node:fs";
 import os from "node:os";
@@ -311,4 +314,56 @@ export function scrcpyVersion(t) {
     if (!t.scrcpy) return null;
     const r = spawnSync(t.scrcpy, ["--version"], { encoding: "utf8", timeout: 20000 });
     return (r.stdout ?? "").match(/^scrcpy (\S+)/)?.[1] ?? null;
+}
+
+// ---------- a system image the user brings (advanced, unsupported) ----------
+
+// LineageOS and other emulator builds ship as a zip that unpacks to system.img, ramdisk.img, vendor.img,
+// userdata.img, kernel-ranchu, ... Accept that folder, or a folder holding exactly one such subfolder.
+export function findLocalImage(folder) {
+    const has = d => exists(path.join(d, "system.img"));
+    let dir = folder;
+    try {
+        if (!fs.statSync(dir).isDirectory()) return null;
+        if (!has(dir)) {
+            const subs = fs.readdirSync(dir, { withFileTypes: true }).filter(e => e.isDirectory() && has(path.join(dir, e.name)));
+            if (subs.length !== 1) return null;
+            dir = path.join(dir, subs[0].name);
+        }
+    } catch { return null; }
+    const names = fs.readdirSync(dir);
+    let bytes = 0;
+    for (const n of names) { try { bytes += fs.statSync(path.join(dir, n)).size; } catch {} }
+    return { dir, files: names, bytes, props: readProps(path.join(dir, "source.properties")) };
+}
+
+export function installLocalImage(cfg, folder, { api = "", say = console.log } = {}) {
+    const found = findLocalImage(folder);
+    if (!found) throw new Error(`${folder} doesn't hold a system image: expected a folder with system.img (an extracted emulator build, e.g. LineageOS's "emulator" zip for arm64).`);
+    if (!found.files.includes("ramdisk.img")) say("WARN: no ramdisk.img in that folder: the emulator may not be able to boot it.");
+    const props = found.props;
+    const level = String(api || props["AndroidVersion.ApiLevel"] || cfg.apiLevel || "").replace(/^android-/, "");
+    if (!/^\d+(\.\d+)?$/.test(level)) throw new Error(`Couldn't tell which Android API level that image is. Pass it: --api <number>, e.g. --api 35`);
+    if (props["SystemImage.Abi"] && props["SystemImage.Abi"] !== "arm64-v8a") throw new Error(`That image is ${props["SystemImage.Abi"]}; this Mac needs an arm64-v8a build.`);
+    const slug = (path.basename(found.dir).toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "") || "image").slice(0, 40);
+    const tag = `custom_${slug}`;
+    const id = `system-images;android-${level};${tag};arm64-v8a`;
+    const root = sdkRoot(cfg);
+    const dest = path.join(root, ...id.split(";"));
+    if (exists(path.join(dest, "system.img"))) { say(`    ${id} is already installed`); return id; }
+    fs.mkdirSync(path.dirname(dest), { recursive: true });
+    fs.rmSync(dest, { recursive: true, force: true });
+    // APFS clone first: instant and no extra space when the folder is on the same volume.
+    if (spawnSync("cp", ["-cR", found.dir, dest]).status !== 0) {
+        fs.rmSync(dest, { recursive: true, force: true });
+        if (spawnSync("cp", ["-R", found.dir, dest]).status !== 0) { fs.rmSync(dest, { recursive: true, force: true }); throw new Error(`Couldn't copy the image into ${root} (is there enough free space?)`); }
+    }
+    // The package id is the folder path, so the properties must agree with it whatever the image shipped with.
+    const merged = {
+        "Pkg.Desc": "Custom system image (added by the user, unsupported)", "Pkg.Revision": "1", ...props,
+        "SystemImage.Abi": "arm64-v8a", "SystemImage.TagId": tag, "SystemImage.TagDisplay": `Custom (${slug})`, "AndroidVersion.ApiLevel": level,
+    };
+    fs.writeFileSync(path.join(dest, "source.properties"), Object.entries(merged).map(([k, v]) => `${k}=${v}`).join("\n") + "\n");
+    say(`    custom image ${id}`);
+    return id;
 }

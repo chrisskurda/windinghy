@@ -599,9 +599,21 @@ struct SetupView: View {
                     SecureField("Generate one for me", text: $store.setupPassword).textFieldStyle(.roundedBorder).frame(width: 160).multilineTextAlignment(.trailing) }
                 HStack { Text("Edition"); Spacer(); Text("Windows 11 Pro · ARM64").foregroundStyle(.secondary) }
                 HStack { Text("Cores · Memory · Disk"); Spacer(); Text("\(store.cores) · \(store.ramGB) GB · \(store.diskGB) GB").foregroundStyle(.secondary) }
-                HStack { Text("VM location"); Spacer(); Text("Application Support").foregroundStyle(.secondary) }
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack {
+                        Text("VM location"); Spacer()
+                        Text(store.setupLocation.isEmpty ? "Application Support" : store.setupLocation.replacingOccurrences(of: NSHomeDirectory(), with: "~"))
+                            .font(.system(size: 12)).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+                        Button("Choose…") {
+                            if let p = VMLocation.choose(message: "Choose where Windows should live. An external drive works, but it has to be connected whenever Windows runs.", prompt: "Choose", folderName: "WinDinghy VM") { store.setupLocation = p }
+                        }
+                        if !store.setupLocation.isEmpty { Button("Default") { store.setupLocation = "" } }
+                    }
+                    LocationNotice(path: store.setupLocation.isEmpty ? ConfigFile.string("vmDir", "~/Library/Application Support/WinDinghy/vm") : store.setupLocation,
+                                   needGB: Double(min(store.diskGB, 30) + 2), product: "WinDinghy")
+                }
             }
-            .formStyle(.grouped).frame(height: 270)
+            .formStyle(.grouped).frame(height: 340)
             Text("Windows needs Microsoft's installer. If it isn't in Downloads, WinDinghy opens Microsoft's download page and continues when the file arrives.")
                 .font(.system(size: 11)).foregroundStyle(.secondary)
             HStack {
