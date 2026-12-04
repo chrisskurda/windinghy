@@ -2,7 +2,7 @@
 
 **Layer:** repository. **Project:** standalone. **Context:** personal.
 **Global contract:** `CONTRACT.md` in the owner's `agents.md` repository (private). Read it first. Anything not mentioned here is inherited unchanged.
-**Contract version checked:** `2.0.0` (2026-11-28)
+**Contract version checked:** `2.1.0` (2026-12-04)
 **Size cap:** keep this file under about 400 lines; move deep specifications into `docs/` and link to them.
 
 ## What this is
@@ -27,6 +27,17 @@ State: WinDinghy 0.3.0, public on GitHub, three tagged releases (`v0.1.0` to `v0
 * **Release:** `scripts/release.sh <windinghy|robodinghy> X.Y.Z` bumps, tags (`vX.Y.Z` / `robodinghy-vX.Y.Z`) and stops; pushing the tag to `origin` (GitHub) creates the release from CHANGELOG.md.
 * **Environment check:** `dinghy doctor`, `robodinghy doctor`
 * **Run:** `dinghy <command>` and `robodinghy <command>`; `about` on either shows installed versus tested versions
+
+## Build targets
+Contract §7. Tiers are the owner's decision and none is set yet (gap 24). There is no root `build.sh` yet (gap 23), so commands are today's scripts. Everything is distributed as source: each user's updater builds the apps on their own Mac after a pull.
+
+| Target | Tier | Build command | Build host and toolchain | Output | Reaches its device by | Reference device | Last built and run (date, commit, tier) |
+|---|---|---|---|---|---|---|---|
+| WinDinghy app, `macos-arm64` | not decided | `host/menubar/build.sh` | development Mac; `swiftc` (Command Line Tools), Node from Homebrew | `~/Applications/WinDinghy.app` (bundles the CLI, `payload/` and the native client) | the updater rebuilds it after a pull | not decided | built 2026-12-04 at `8f8b44e` by the pre-push deploy; in the owner's daily use on the development Mac |
+| Native client `sdl-freerdp`, `macos-arm64` | not decided | `scripts/build-freerdp.sh` | development Mac; Homebrew cmake, ninja, SDL3 and others (script header); FreeRDP at `patches/freerdp-base-commit.txt` | `vendor/freerdp/`, bundled into the WinDinghy app | the updater rebuilds it when `patches/` or the build scripts change | not decided | built 2026-12-04 at `2727fb6`; its help text shows the new hotkey default `KMOD_NONE` (measured by a tool); not yet used in a live session |
+| Guest payload, `windows-arm64` | not decided | none: `payload/server/winboat_guest_server.exe` and `payload/nssm.exe` are prebuilt (gap 8); the scripts ship as written | none | `payload/`, bundled into the WinDinghy app | copied into the VM by setup | not decided | not recorded |
+| RoboDinghy app, `macos-arm64` | not decided (preview) | `host/menubar-android/build.sh` | development Mac; `swiftc`, Node | `~/Applications/RoboDinghy.app` | the updater rebuilds it when RoboDinghy is installed | not decided | built 2026-12-04 at `8f8b44e` by the pre-push deploy; owner's statement of use, 2026-12-04 |
+| Helper APK, `android` | not decided (preview) | `guest-android/build.sh` | development Mac; Android SDK build-tools, OpenJDK | `guest-android/build/robodinghy-helper.apk` | installed over adb by `robodinghy setup` | not decided (tested on Android Emulator 37.3.10, API 37.0 images) | built 2026-11-28 (file time); commit not recorded |
 
 ## Playbooks that apply
 * **publishing-and-mirrors:** the repository is public, and `main` is what users receive.
@@ -56,7 +67,8 @@ None.
 * **Public:** yes (owner's list, 2026-11-28). This layer is published as written, without the private home-remote name or home-directory paths (owner, 2026-12-04; open decision 8c for this repository).
 * **Test environments:** a throwaway VM created for the purpose. Never the owner's daily VM.
 * **Installed copy versus working tree:** not separated yet; see Contract gaps.
-* **Targets:** Apple Silicon Macs, macOS 14 or later; tested on macOS 27. Guests: Windows 11 24H2 ARM64; Android 17 (API 37.0) arm64, Google Play and AOSP images.
+* **Targets:** Apple Silicon Macs, macOS 14 or later; tested on macOS 27. Guests: Windows 11 24H2 ARM64; Android 17 (API 37.0) arm64, Google Play and AOSP images. Target tiers and reference devices: not yet asked. Build host: the development Mac (Apple M5, 16 GB) for every target (see Build targets).
+* **The owner's Windows VM is also a build host** for other projects' Windows targets (context profile, 2026-12-04). It is production, never a test VM.
 * **License and attribution:** this project's license in `LICENSE`; WinBoat credited in `NOTICE.md` and `LICENSE.winboat`; not affiliated with Microsoft or WinBoat (owner, 2026-11-20).
 * **Organization-managed machines:** an earlier test VM was joined to an employer's domain (contract §9, SAFE-003). Do not change policy or security settings on such a VM, or suppress its notices, without a specific go-ahead.
 * **Disk budget:** the internal disk is tight. A VM is 30 GB or more. Check free space first (contract §1 Resource Preflight).
@@ -138,14 +150,16 @@ Found 2026-11-28 by reading the code; items marked *(by reading)* were not repro
 20. **§6 Security trade-offs are documented.** The antivirus exclusion, firewall openings, ignored RDP certificate, and bypassed hardware checks are not in the user docs.
 21. **§6 Downloads are pinned and verified / §7 Pinned inputs.** RoboDinghy's setup installs `emulator` and `platform-tools` through `sdkmanager`, and scrcpy and OpenJDK from Homebrew, at whatever version is current. `host/android/compat.json` records the tested versions, but setup does not enforce them. *(by reading, 2026-12-04)*
 22. **§1 Home remote first.** `fix/menu-search-focus` is on `origin` (public) but not on `home`. Found 2026-12-04.
+23. **§7 One build entry point.** No root `build.sh` with `--list`, `--platform` and `--all`, and no release manifest; five build scripts are run separately. Found 2026-12-04 (contract 2.1.0).
+24. **§7 Target tiers.** No target has a tier; tiers and reference devices need the owner. Found 2026-12-04 (contract 2.1.0).
 
 ## Handoff
 * **Layout:** `dinghy` (wrapper) → `host/dinghy.mjs` (CLI), `host/vm.mjs` (QEMU), `host/guest.mjs` and `host/qga.mjs` (guest transport), `host/menubar/` (app), `payload/` (guest setup), `patches/` + `scripts/` (native client), `host/compat.json` (tested versions). RoboDinghy: `robodinghy` (wrapper) → `host/android/robodinghy.mjs` (CLI) and its modules, `host/menubar-android/` (app), `guest-android/` (helper APK), `host/android/compat.json`. Shared: `host/common/`, `host/common/swift/`. Gate, hooks and release: `scripts/`, `.githooks/`, `.github/workflows/`.
 * **Toolchain pins:** FreeRDP commit in `patches/freerdp-base-commit.txt` and `host/compat.json`; QEMU and Node come from Homebrew, unpinned. Android Emulator 37.3.10, scrcpy 5.0.1 and system-image revisions are recorded as tested in `host/android/compat.json` but not enforced (gap 21).
 * **Build side effects:** both apps' `build.sh` overwrite the installed apps, and so does a push from this checkout through the pre-push hook. The patched client builds into the ignored `vendor/`.
 * **Open branches:** `fix/menu-search-focus` (one commit, `c61e9f1`, on `origin` only, not merged); `android-companion` and `contract-layer`, merged into `main` on 2026-12-04, to be deleted on both remotes once `main` is pushed (owner, 2026-12-04).
-* **Needs owner:** run the 0.3.0 clean-install validation; decide the update channel (tags or branch head); decide whether the one public commit of `fix/menu-search-focus` merges to `main`, and push it to `home` or delete it; decide target tiers; choose the product name and theme for the one app (after WinBoat is replaced); record the answer to open decision 8c and the proposals below at the next contract session.
-* **Unverified work:** USB passthrough for non-drive devices has not been tried with real hardware, though the 0.3.0 notes list USB sharing as added. The menu search fix compiles but is untested in the real menu. Everything in Contract gaps marked *(by reading)*. On the merged branch, `7e4ded4` (RoboDinghy and the shared-core extraction), `1420c68` (VM location, safer move), `2dc232b` (local CI and releases) and `2727fb6` (Right Shift hotkeys) carry no verification note. Evidence for them: the owner's daily install, built from `8f8b44e` and running this checkout's CLI, and the owner's statement on 2026-12-04, "We currently have windows and android working very well". Dev Drive formatting (`vm disk format` without `--ntfs`) was not run.
+* **Needs owner:** run the 0.3.0 clean-install validation; decide the update channel (tags or branch head); decide whether the one public commit of `fix/menu-search-focus` merges to `main`, and push it to `home` or delete it; decide target tiers and reference devices; type Right Shift + a letter in a RemoteApp window after the next update; choose the product name and theme for the one app (after WinBoat is replaced); record the answer to open decision 8c and the proposals below at the next contract session.
+* **Unverified work:** USB passthrough for non-drive devices has not been tried with real hardware, though the 0.3.0 notes list USB sharing as added. The menu search fix compiles but is untested in the real menu. Everything in Contract gaps marked *(by reading)*. On the merged branch, `7e4ded4` (RoboDinghy and the shared-core extraction), `1420c68` (VM location, safer move), `2dc232b` (local CI and releases) and `2727fb6` (Right Shift hotkeys) carry no verification note. Evidence for them: the owner's daily install, built from `8f8b44e` and running this checkout's CLI, and the owner's statement on 2026-12-04, "We currently have windows and android working very well". `2727fb6` was built on 2026-12-04 and its default checked by a tool; typing Right Shift + a letter in a live RemoteApp window needs the owner. Dev Drive formatting (`vm disk format` without `--ntfs`) was not run.
 * **Known failures:** none. `scripts/check.sh` passed at `2727fb6` on the development Mac (2026-12-04).
 * **Testing notes:** RemoteApp fails if the same Windows user is signed in on the VM's console. Do not test with `notepad.exe` (a Store stub that exits); use `charmap.exe`. Retina needs `/scale-desktop:100 /scale-device:100`.
 
