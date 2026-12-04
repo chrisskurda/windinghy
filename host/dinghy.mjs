@@ -38,7 +38,7 @@ import { makeAppManagement } from "./common/permissions.mjs";
 import * as L from "./common/launchers.mjs";
 import { loadCompat as loadCompatIn, capture, printAbout } from "./common/about.mjs";
 import { makeDoctor } from "./common/doctor.mjs";
-import { expandPath, locationProblem, externalNotice, spaceNeeds } from "./common/storage.mjs";
+import { expandPath, locationProblem, externalNotice, spaceNeeds, freeBytes, locationInfo } from "./common/storage.mjs";
 
 // Single source of truth for the WinDinghy version. Release: bump this,
 // move CHANGELOG "Unreleased" entries under the new version, tag vX.Y.Z.
@@ -86,6 +86,7 @@ const DEFAULTS = {
     vmIdleMinutes: 15,
     vmMinFreeGB: 2,         // free space to keep on the VM's disk; a saved state needs this plus the VM's RAM size
     usbShared: [],          // USB devices ("vvvv:pppp") shared with Windows; re-attached whenever the VM starts and they're plugged in
+    vmDataDisk: "",         // a second drive for Windows (dinghy vm disk): a qcow2 image, e.g. on an external SSD; attached when Windows starts and the file is there
     nativeDebug: "off",  // on: log RAIL window/focus traffic to ~/.config/windinghy/logs/<app>.log
     appsDir: path.join(os.homedir(), "Applications", "WinDinghy"),
 };
@@ -1637,6 +1638,176 @@ async function cmdUsb(cfg, args) {
     }
 }
 
+// ---------- the data disk ----------
+// A second drive for Windows in a qcow2 image, typically on an external SSD. Windows starts without it
+// when the drive isn't connected. It changes only while Windows is shut down, so a saved machine state
+// never meets a different set of drives. Nothing here deletes an image (SAFE-WD-010): detach only
+// forgets it, and format touches only a blank disk that carries WinDinghy's data-disk serial.
+const DATA_DISK_USAGE = "Usage: dinghy vm disk [status [--json] | create <file.qcow2> --size <GB> | use <file.qcow2> | detach | format [--letter D] [--label Dev] [--ntfs]]";
+const DEV_DRIVE_MIN_GB = 50;   // Windows refuses a smaller Dev Drive
+
+function needVmOff(cfg, what) {
+    if (VM.isRunning(cfg)) throw new Error(`Shut Windows down before you ${what}: dinghy vm stop`);
+    if (VM.hasState(cfg)) throw new Error(`Windows has a saved session. Start it and shut it down first (dinghy vm start, then dinghy vm stop), so the session isn't thrown away when you ${what}.`);
+}
+
+// An image path the data disk may use: absolute, and outside the VM folder (moving or reinstalling the VM
+// removes that folder).
+function dataDiskPath(cfg, arg) {
+    if (!arg || arg.startsWith("--")) throw new Error(DATA_DISK_USAGE);
+    const file = path.resolve(expandPath(arg));
+    const vmDir = path.resolve(VM.files(cfg).dir);
+    if (file === vmDir || file.startsWith(vmDir + path.sep)) throw new Error(`Keep the data disk outside the VM folder (${vmDir}): moving or reinstalling the VM removes that folder.`);
+    return file;
+}
+
+function dataDiskStatus(cfg) {
+    const file = cfg.vmDataDisk || null;
+    if (!file) return { file: null, present: false };
+    const present = fs.existsSync(file);
+    const info = present ? VM.diskImageInfo(file) : null;
+    const free = present ? freeBytes(path.dirname(file)) : null;
+    const gib = b => (b == null ? null : Math.round(b / 1073741824 * 10) / 10);
+    return { file, present, readable: !!info, sizeGB: gib(info?.virtualBytes), usedGB: gib(info?.usedBytes), freeGB: gib(free) };
+}
+
+async function vmDisk(cfg, args) {
+    const sub = args[0] ?? "status";
+    const opt = name => { const i = args.indexOf(name); return i >= 0 ? args[i + 1] : undefined; };
+    switch (sub) {
+        case "status": {
+            const st = dataDiskStatus(cfg);
+            if (args.includes("--json")) { console.log(JSON.stringify(st)); return; }
+            if (!st.file) { say("No data disk. Make one with: dinghy vm disk create <file.qcow2> --size <GB>"); return; }
+            if (!st.present) { say(`data disk: ${st.file} (not connected: Windows starts without it)`); return; }
+            if (!st.readable) { say(`data disk: ${st.file} (qemu-img can't read it as a qcow2 image)`); return; }
+            say(`data disk: ${st.file}`);
+            say(`size: ${st.sizeGB} GB for Windows, ${st.usedGB ?? "?"} GB of it in use on the Mac; ${st.freeGB ?? "?"} GB free on that drive`);
+            return;
+        }
+        case "create": {
+            const file = dataDiskPath(cfg, args[1]);
+            const gb = Number(opt("--size"));
+            if (!Number.isInteger(gb) || gb < 1 || gb > 16384) throw new Error(DATA_DISK_USAGE);
+            if (cfg.vmDataDisk) throw new Error(`There's already a data disk (${cfg.vmDataDisk}). Detach it first: dinghy vm disk detach`);
+            needVmOff(cfg, "add a data disk");
+            const problem = locationProblem(path.dirname(file));
+            if (problem) throw new Error(problem);
+            VM.createDataDisk(file, gb);
+            cfg.vmDataDisk = file; saveConfig(cfg);
+            say(`Created ${file}: ${gb} GB for Windows, taking space on the Mac only as Windows fills it.`);
+            if (locationInfo(path.dirname(file)).external)
+                say("WARN: the data disk is on a drive that isn't this Mac's own disk. Windows starts without it when the drive isn't connected; unplugging the drive while Windows runs can corrupt what's on the data disk. Shut Windows down first (dinghy vm stop).");
+            const free = freeBytes(path.dirname(file));
+            if (free !== null && free < gb * 1073741824) say(`WARN: only ${(free / 1073741824).toFixed(1)} GB is free on that drive. If it fills up, Windows gets write errors on this disk.`);
+            say("Next: dinghy vm start, then dinghy vm disk format");
+            return;
+        }
+        case "use": {
+            const file = dataDiskPath(cfg, args[1]);
+            if (!fs.existsSync(file)) throw new Error(`${file} doesn't exist.`);
+            if (!VM.diskImageInfo(file)) throw new Error(`${file} isn't a qcow2 disk image.`);
+            needVmOff(cfg, "change the data disk");
+            cfg.vmDataDisk = file; saveConfig(cfg);
+            say(`Data disk set: ${file}. Windows sees it the next time it starts.`);
+            return;
+        }
+        case "detach": {
+            if (!cfg.vmDataDisk) { say("No data disk is set."); return; }
+            needVmOff(cfg, "detach the data disk");
+            const was = cfg.vmDataDisk;
+            cfg.vmDataDisk = ""; saveConfig(cfg);
+            say(`Detached. The image is still at ${was}; nothing was deleted.`);
+            return;
+        }
+        case "format": return dataDiskFormat(cfg, args, opt);
+        default: throw new Error(DATA_DISK_USAGE);
+    }
+}
+
+// Partitions and formats the data disk inside Windows, once: only a disk that is still blank (RAW) and
+// carries WinDinghy's data-disk serial is touched. A Dev Drive (ReFS, tuned for builds) unless --ntfs.
+async function dataDiskFormat(cfg, args, opt) {
+    const file = VM.dataDisk(cfg);
+    if (!file) throw new Error(cfg.vmDataDisk ? `The data disk (${cfg.vmDataDisk}) isn't connected.` : "No data disk. Make one with: dinghy vm disk create <file.qcow2> --size <GB>");
+    const letter = String(opt("--letter") ?? "D").toUpperCase();
+    if (!/^[D-Z]$/.test(letter)) throw new Error("--letter takes one drive letter from D to Z.");
+    const label = String(opt("--label") ?? "Dev");
+    if (!/^[A-Za-z0-9 _-]{1,32}$/.test(label)) throw new Error("--label takes up to 32 letters, digits, spaces, - or _.");
+    const isNtfs = args.includes("--ntfs");
+    const info = VM.diskImageInfo(file);
+    if (!info) throw new Error(`qemu-img can't read ${file}.`);
+    if (!isNtfs && info.virtualBytes < DEV_DRIVE_MIN_GB * 1073741824) throw new Error(`A Dev Drive needs at least ${DEV_DRIVE_MIN_GB} GB; add --ntfs to format this disk as NTFS instead.`);
+    const vm = needAgent(cfg);
+    const format = isNtfs ? `Format-Volume -Partition $p -FileSystem NTFS -NewFileSystemLabel '${psq(label)}' -Confirm:$false`
+                          : `Format-Volume -Partition $p -DevDrive -NewFileSystemLabel '${psq(label)}' -Confirm:$false`;
+    const r = G.ps(vm, `$ErrorActionPreference = 'Stop'
+# Windows pads an NVMe serial and adds the namespace ("windinghydata       _00000001."): compare the first
+# word exactly, never a prefix (the system disk's serial is "windinghy").
+$d = @(Get-Disk | Where-Object { "$($_.SerialNumber)".Trim().Split(' ')[0] -eq '${VM.DATA_DISK_SERIAL}' -and $_.Size -eq ${info.virtualBytes} -and -not $_.IsBoot -and -not $_.IsSystem })
+if ($d.Count -ne 1) { "RESULT:not-found $($d.Count)"; return }
+$d = $d[0]
+if ($d.PartitionStyle -ne 'RAW') { "RESULT:not-blank"; return }
+if (Get-Volume -DriveLetter '${letter}' -ErrorAction SilentlyContinue) { "RESULT:letter-taken"; return }
+if ($d.IsOffline) { Set-Disk -Number $d.Number -IsOffline $false }
+Initialize-Disk -Number $d.Number -PartitionStyle GPT
+$p = New-Partition -DiskNumber $d.Number -UseMaximumSize -DriveLetter '${letter}'
+${format} | Out-Null
+"RESULT:ok"`, { timeout: 600000 });
+    const m = /RESULT:(\S+)/.exec(r.output);
+    switch (m?.[1]) {
+        case "ok": say(`Formatted: ${letter}: "${label}" (${isNtfs ? "NTFS" : "Dev Drive"}, ${Math.round(info.virtualBytes / 1073741824)} GB).`); return;
+        case "not-blank": throw new Error("Windows already has partitions on the data disk; it was left as it is.");
+        case "letter-taken": throw new Error(`Drive ${letter}: is already in use in Windows; pick another with --letter.`);
+        case "not-found": throw new Error("Windows doesn't see the data disk. If it was connected after Windows started, restart Windows: dinghy vm stop, then dinghy vm start.");
+        default: throw new Error(`Formatting failed (${r.timedOut ? "timed out" : `PowerShell exit ${r.status}`}): ${r.output.trim().slice(-400) || r.error || "no output from Windows"}`);
+    }
+}
+
+// ---------- running programs in Windows ----------
+// Runs a program in the managed VM through the QEMU guest agent, as SYSTEM, and passes on its output and
+// exit code: the bridge for build scripts on the Mac. Not a new way in: the agent's socket lives in the VM
+// folder (this user only) and WinDinghy already uses it for setup. Exit status: the program's own; 124 when
+// it ran past --timeout (like timeout(1)); 125 when the guest agent couldn't run it.
+const EXEC_TIMEOUT_STATUS = 124;
+const EXEC_FAILED_STATUS = 125;
+const EXEC_USAGE = 'Usage: dinghy exec [--timeout <seconds>] [--json] [--ps] -- <program> [args...]   (--ps: the rest is a PowerShell script, "-" reads it from stdin)';
+
+async function cmdExec(cfg, args) {
+    let timeoutSec = 3600, isJson = false, isPs = false, i = 0;
+    for (; i < args.length; i++) {
+        const a = args[i];
+        if (a === "--") { i++; break; }
+        if (a === "--json") isJson = true;
+        else if (a === "--ps") isPs = true;
+        else if (a === "--timeout") { timeoutSec = Number(args[++i]); if (!Number.isInteger(timeoutSec) || timeoutSec < 1) throw new Error("--timeout takes a whole number of seconds."); }
+        else break;
+    }
+    const rest = args.slice(i);
+    if (!rest.length) throw new Error(EXEC_USAGE);
+    if (!isQemu(cfg)) throw new Error("dinghy exec needs the VM WinDinghy manages (vmBackend qemu).");
+    const vm = needAgent(cfg);
+    const timeout = timeoutSec * 1000;
+    let r;
+    if (isPs) {
+        // A script goes through a temp file: PowerShell mishandles multi-line scripts on stdin.
+        const script = rest.length === 1 && rest[0] === "-" ? fs.readFileSync(0, "utf8") : rest.join(" ");
+        const file = `C:\\Windows\\Temp\\dinghy-exec-${crypto.randomBytes(6).toString("hex")}.ps1`;
+        if (!G.push(vm, file, Buffer.concat([Buffer.from([0xEF, 0xBB, 0xBF]), Buffer.from(script + "\n", "utf8")]))) throw new Error("Couldn't copy the script into Windows.");
+        r = G.exec(vm, ["powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", file], { timeout });
+        G.exec(vm, ["cmd.exe", "/c", `del "${file}"`], { timeout: 15000 });
+    } else {
+        r = G.exec(vm, rest, { timeout });
+    }
+    const status = r.timedOut ? EXEC_TIMEOUT_STATUS : r.status < 0 ? EXEC_FAILED_STATUS : r.status;
+    if (isJson) { console.log(JSON.stringify({ exitcode: status, stdout: r.stdout ?? "", stderr: r.stderr ?? "", timedOut: !!r.timedOut })); return status; }
+    if (r.stdout) process.stdout.write(r.stdout);
+    if (r.stderr) process.stderr.write(r.stderr);
+    if (r.timedOut) console.error(`dinghy exec: still running after ${timeoutSec} s; stopped waiting.`);
+    else if (r.status < 0) console.error("dinghy exec: the guest agent couldn't run it.");
+    return status;
+}
+
 async function cmdVm(cfg, args) {
     const sub = args[0] ?? "status";
     switch (sub) {
@@ -1645,6 +1816,7 @@ async function cmdVm(cfg, args) {
         case "move": return vmMove(cfg, args[1]);
         case "export": return vmExport(cfg, args[1]);
         case "import": return vmImport(cfg, args[1]);
+        case "disk": return vmDisk(cfg, args.slice(1));
         case "start": {
             if (!VM.exists(cfg)) throw new Error("No WinDinghy VM yet. Create it with: dinghy vm create");
             VM.start(cfg);
@@ -1679,6 +1851,7 @@ async function cmdVm(cfg, args) {
             const sp = VM.spaceCheck(cfg, true);
             say(`free space: ${sp.free === null ? "unknown" : (sp.free / 1073741824).toFixed(1) + " GB"} (a saved state needs ${(sp.need / 1073741824).toFixed(1)} GB)${sp.ok ? "" : "  <- NOT ENOUGH: saving will fall back to a normal shutdown"}`);
             say(`disk: ${f.disk} (${(size / 1e9).toFixed(1)} GB used)`);
+            if (cfg.vmDataDisk) say(`data disk: ${cfg.vmDataDisk}${VM.dataDisk(cfg) ? "" : " (not connected: Windows starts without it)"}`);
             say(`active backend: ${cfg.vmBackend || "utm"}; RDP 127.0.0.1:${VM.RDP_PORT}, guest API 127.0.0.1:${VM.API_PORT}`);
             const snaps = VM.snapshotList(cfg);
             say(`snapshots: ${snaps.length ? snaps.map(x => x.name).join(", ") : "none (dinghy vm snapshot)"}`);
@@ -2372,6 +2545,7 @@ try {
         case "update":      cmdUpdate(); break;
         case "login":       cmdLogin(cfg); break;
         case "pkg":         await cmdPkg(cfg, rest); break;
+        case "exec":        process.exitCode = await cmdExec(cfg, rest); break;
         case "activation":  await cmdActivation(cfg, rest); break;
         case "domain":      await cmdDomain(cfg, rest); break;
         case "folders":     await cmdFolders(cfg, rest); break;
@@ -2414,6 +2588,8 @@ Usage:
   dinghy domain <status|join|leave|gpupdate>   work, school and domain
   dinghy open-settings <page> open a Windows Settings page (workplace, yourinfo, activation...)
   dinghy vm <move|export|import> ...   relocate, back up or restore the VM
+  dinghy vm disk [status|create <file.qcow2> --size <GB>|use <file.qcow2>|detach|format]   a second drive for Windows (e.g. on an external SSD)
+  dinghy exec [--timeout <s>] [--json] [--ps] -- <program> [args...]   run a program in the managed VM (as SYSTEM); passes on its exit code
   dinghy vm reinstall --yes [--backup <path>]   start over with a fresh Windows
   dinghy uninstall [--yes] [--purge-cache] [--purge-settings]   remove WinDinghy's Windows from this Mac
   dinghy version              print the WinDinghy version`);

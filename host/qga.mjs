@@ -9,7 +9,8 @@
 //   qga.mjs <socket> pull <guestPath>            -> file bytes on stdout
 //   qga.mjs <socket> push <guestPath>            (stdin = file bytes)
 //
-// Exit code 0 = the call worked; 2 = the agent didn't answer; 1 = other error.
+// Exit code 0 = the call worked; 2 = the agent didn't answer; 3 = exec ran past its timeout (the program
+// keeps running in the guest; the agent cannot stop it); 1 = other error.
 
 import net from "node:net";
 import fs from "node:fs";
@@ -125,7 +126,7 @@ try {
                 }));
                 break;
             }
-            if (Date.now() > deadline) { console.error("timed out"); process.exit(1); }
+            if (Date.now() > deadline) { console.error("timed out"); process.exit(3); }
             await new Promise(r => setTimeout(r, 400));
         }
     } else if (cmd === "pull") {

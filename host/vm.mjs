@@ -243,6 +243,39 @@ export function usbSync(cfg, ids = cfg.usbShared) {
 
 // ---------- the QEMU command line ----------
 
+// QEMU splits -drive, -chardev and -qmp values on commas; a literal comma in a path is written twice.
+// The one quoting function for paths put into those values.
+export function qemuPath(p) { return String(p).replace(/,/g, ",,"); }
+
+// ---------- the data disk: an optional second drive (e.g. on an external SSD) ----------
+// Its own NVMe serial lets Windows-side code find it and never touch the system disk.
+export const DATA_DISK_SERIAL = "windinghydata";
+
+// The data disk QEMU attaches when Windows starts, or null: none set, or its file isn't there (an
+// external drive that isn't connected). Windows then starts without it rather than not at all.
+export function dataDisk(cfg) {
+    const p = cfg.vmDataDisk;
+    return p && fs.existsSync(p) ? p : null;
+}
+
+// { virtualBytes, usedBytes } of a qcow2 image, or null when qemu-img can't read it.
+export function diskImageInfo(file) {
+    const r = spawnSync(tools().img, ["info", "--output=json", "-U", file], { encoding: "utf8" });
+    if (r.status !== 0) return null;
+    try {
+        const j = JSON.parse(r.stdout);
+        return j.format === "qcow2" ? { virtualBytes: j["virtual-size"], usedBytes: j["actual-size"] ?? null } : null;
+    } catch { return null; }
+}
+
+// Creates a new, empty (sparse) qcow2 image. Never replaces an existing file.
+export function createDataDisk(file, gb) {
+    if (fs.existsSync(file)) throw new Error(`${file} already exists. Use it with: dinghy vm disk use "${file}"`);
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    const r = spawnSync(tools().img, ["create", "-f", "qcow2", file, `${gb}G`], { encoding: "utf8" });
+    if (r.status !== 0) throw new Error(`qemu-img failed: ${r.stderr.trim()}`);
+}
+
 // media: { windows, unattend, virtio } -> install-time CD-ROMs (all optional at runtime)
 export function qemuArgs(cfg, media = {}, { ramMB = (cfg.vmRamGB || 6) * 1024, cpus = cfg.vmCpus || 4 } = {}) {
     const f = files(cfg);
@@ -255,36 +288,39 @@ export function qemuArgs(cfg, media = {}, { ramMB = (cfg.vmRamGB || 6) * 1024, c
         "-smp", String(cpus),
         "-m", String(ramMB),
         "-rtc", "base=localtime",
-        "-drive", `if=pflash,format=raw,unit=0,readonly=on,file=${t.code}`,
-        "-drive", `if=pflash,format=raw,unit=1,file=${f.vars}`,
+        "-drive", `if=pflash,format=raw,unit=0,readonly=on,file=${qemuPath(t.code)}`,
+        "-drive", `if=pflash,format=raw,unit=1,file=${qemuPath(f.vars)}`,
         "-device", "ramfb",
         "-device", "qemu-xhci,p2=8,p3=8",   // spare ports for USB sharing (usb-host hot-plug); see usbAttach
         "-device", "usb-kbd",
         "-device", "usb-tablet",
-        "-drive", `file=${f.disk},if=none,id=sys,format=qcow2,discard=unmap`,
+        "-drive", `file=${qemuPath(f.disk)},if=none,id=sys,format=qcow2,discard=unmap`,
         "-device", "nvme,drive=sys,serial=windinghy,bootindex=0",
         "-netdev", `user,id=net0,hostfwd=tcp:127.0.0.1:${RDP_PORT + PORT_OFFSET}-:3389,hostfwd=tcp:127.0.0.1:${API_PORT + PORT_OFFSET}-:7148`,
         "-device", "virtio-net-pci,netdev=net0",
         "-device", "virtio-serial-pci",
-        "-chardev", `socket,path=${f.qga},server=on,wait=off,id=qga0`,
+        "-chardev", `socket,path=${qemuPath(f.qga)},server=on,wait=off,id=qga0`,
         "-device", "virtserialport,chardev=qga0,name=org.qemu.guest_agent.0",
-        "-qmp", `unix:${f.qmp},server=on,wait=off`,
+        "-qmp", `unix:${qemuPath(f.qmp)},server=on,wait=off`,
         "-display", process.env.DINGHY_VM_DISPLAY === "cocoa" ? "cocoa" : "none",
         "-serial", `file:${f.log}`,
         "-pidfile", f.pid,
     ];
+    const data = dataDisk(cfg);
+    if (data) a.push("-drive", `file=${qemuPath(data)},if=none,id=data,format=qcow2,discard=unmap`,
+                     "-device", `nvme,drive=data,serial=${DATA_DISK_SERIAL}`);
     // The Windows ISO is ~5 GB and Setup reads all of it, so it must be on a fast device: emulated
     // USB storage manages only ~1.4 MB/s, while a virtio-scsi CD-ROM is fast (Setup loads its
     // vioscsi driver from the virtio ISO via DriverPaths in the answer file). The two small ISOs
     // (answer file, drivers) stay on USB, which the firmware and Windows read without drivers.
     if (media.windows) {
         a.push("-device", "virtio-scsi-pci,id=scsi0");
-        a.push("-drive", `file=${media.windows},media=cdrom,if=none,id=cd_windows,readonly=on`);
+        a.push("-drive", `file=${qemuPath(media.windows)},media=cdrom,if=none,id=cd_windows,readonly=on`);
         a.push("-device", "scsi-cd,drive=cd_windows,bus=scsi0.0,bootindex=1");
     }
     for (const key of ["unattend", "virtio"]) {
         if (!media[key]) continue;
-        a.push("-drive", `file=${media[key]},media=cdrom,if=none,id=cd_${key},readonly=on`);
+        a.push("-drive", `file=${qemuPath(media[key])},media=cdrom,if=none,id=cd_${key},readonly=on`);
         a.push("-device", `usb-storage,drive=cd_${key}`);
     }
     return a;
@@ -421,11 +457,16 @@ export function resume(cfg) {
 }
 
 // What a saved state is only good for: the same QEMU, the same machine shape, the same disk contents.
+// Without a data disk the fingerprint is exactly what it was before data disks existed, so saved
+// states from earlier versions stay usable.
 function stateFingerprint(cfg) {
     const t = tools();
     const ver = (spawnSync(t.qemu, ["--version"], { encoding: "utf8" }).stdout || "").split("\n")[0];
     let disk = 0; try { disk = fs.statSync(files(cfg).disk).mtimeMs; } catch {}
-    return JSON.stringify({ ver, ram: cfg.vmRamGB || 6, cpus: cfg.vmCpus || 4, disk, usb: 2 });
+    const fp = { ver, ram: cfg.vmRamGB || 6, cpus: cfg.vmCpus || 4, disk, usb: 2 };
+    const data = dataDisk(cfg);
+    if (data) { let mtime = 0; try { mtime = fs.statSync(data).mtimeMs; } catch {} fp.data = { path: data, mtime }; }
+    return JSON.stringify(fp);
 }
 
 export function discardState(cfg) {

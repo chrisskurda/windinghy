@@ -13,6 +13,12 @@ bumps may include breaking changes).
 - RoboDinghy: install a custom system image (`--image-dir <folder>` for an unzipped emulator build such as LineageOS, or `--image <sdk id>`), behind an explicit "unsupported" confirmation in Customize.
 - Moving the VM (and its snapshots) from Storage & Backup now confirms first, shows free space, and warns about external drives; `vm move` refuses a drive that isn't connected instead of creating the folder on the Mac's disk.
 - "Drive not connected" is reported as such instead of "No VM yet".
+- Data disk (`dinghy vm disk create|use|detach|format|status`): a second drive for Windows in a qcow2 image anywhere on the Mac, such as an external SSD. Windows starts without it when its drive isn't connected; it changes only while Windows is shut down; `format` partitions and formats it once (Dev Drive, or `--ntfs`), touching only a blank disk with WinDinghy's data-disk serial; `detach` never deletes the image. A saved machine state records the data disk, so it is never restored onto a different set of drives; without a data disk, saved states are unchanged.
+- `dinghy exec [--timeout s] [--json] [--ps] -- <program> [args]`: run a program in the managed VM as SYSTEM through the guest agent and pass on its output and exit code (124 past the timeout, 125 when the agent couldn't run it). For build scripts on the Mac.
+
+### Fixed
+- A VM folder, ISO or firmware path containing a comma broke QEMU's command line; paths are now quoted for QEMU.
+- A guest command that ran past its timeout was reported like any other agent failure (`qga.mjs` now exits 3 for it).
 
 ## [0.3.0] - 2026-11-25
 

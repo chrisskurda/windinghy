@@ -40,6 +40,7 @@ The tested Windows version is **Windows 11 24H2 (build 26100) ARM64**. Other ver
 - **Documents, Downloads, Desktop, Pictures, Music and Videos** in Windows are your Mac's folders by default. Switch any of them off in Sharing.
 - Any share can be marked **Read-only**: Windows can look but not change. Enforced in the RDP client.
 - Clipboard, audio and printers are shared and can be turned off.
+- A **data disk** gives Windows a second drive kept in an image file anywhere on the Mac, for example on an external SSD when the Mac's own disk is full: `dinghy vm disk create "/Volumes/SSD/WinDinghy Data/data.qcow2" --size 64`, start Windows, then `dinghy vm disk format` (a Dev Drive, `D:`; `--ntfs` below 50 GB). The image takes space only as Windows fills it. Windows starts without it when the drive isn't connected. Snapshots, export and move cover the system disk only, and `dinghy vm disk detach` never deletes the image.
 
 ## Everyday commands
 
@@ -52,6 +53,7 @@ dinghy vm export ~/Backups/win.windinghyvm   # full image backup; dinghy vm impo
 dinghy folders status             # which Mac folders Windows uses
 dinghy about                      # versions vs tested versions
 dinghy fix                        # repair common problems
+dinghy exec -- cmd.exe /c ver     # run a program in Windows (as SYSTEM), with its output and exit code; --ps for a PowerShell script
 ```
 
 More in [docs/GUIDE.md](docs/GUIDE.md).

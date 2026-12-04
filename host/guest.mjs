@@ -94,12 +94,13 @@ export function guestIps(name) {
 }
 
 // Run a program in the guest (as SYSTEM). Returns { status } (the program's exit code).
+const QGA_EXEC_TIMED_OUT = 3;   // qga.mjs's exit code for an exec that ran past its timeout
 export function exec(name, argv, { env = {}, input, timeout = 300000 } = {}) {
     if (backend.kind === "qemu") {
         const r = qga(["exec", String(Math.ceil(timeout / 1000)), ...argv], { input, timeout: timeout + 10000 });
         let out = {};
         try { out = JSON.parse(r.stdout.toString("utf8")); } catch {}
-        return { status: r.status === 0 ? (out.exitcode ?? 0) : -1, stderr: out.stderr ?? r.stderr, stdout: out.stdout ?? "", timedOut: r.timedOut };
+        return { status: r.status === 0 ? (out.exitcode ?? 0) : -1, stderr: out.stderr ?? r.stderr, stdout: out.stdout ?? "", timedOut: r.timedOut || r.status === QGA_EXEC_TIMED_OUT };
     }
     const args = ["exec", name];
     if (input != null) args.push("--input");
