@@ -1,43 +1,46 @@
 # WinDinghy — Repository Contract
 
 **Layer:** repository. **Project:** standalone. **Context:** personal.
-**Global contract:** `CONTRACT.md` in the owner's `agents.md` repository (home remote: `chris/agents.md`). Read it first. Anything not mentioned here is inherited unchanged.
+**Global contract:** `CONTRACT.md` in the owner's `agents.md` repository (private). Read it first. Anything not mentioned here is inherited unchanged.
 **Contract version checked:** `2.0.0` (2026-11-28)
 **Size cap:** keep this file under about 400 lines; move deep specifications into `docs/` and link to them.
 
 ## What this is
 WinDinghy runs Windows apps on an Apple Silicon Mac as if they were Mac apps. A Node CLI (`dinghy`, `host/*.mjs`) builds and runs a Windows 11 ARM64 VM on QEMU, and a SwiftUI menu-bar app (`host/menubar/`) fronts it. Each Windows app is shown through RDP RemoteApp by a patched FreeRDP client (`patches/`, `scripts/build-freerdp.sh`). A PowerShell payload (`payload/`) configures the guest.
 
-State: version 0.3.0, public on GitHub, three tagged releases. This file describes the `main` branch. The `android-companion` branch adds RoboDinghy, a sibling Android product, on a shared core (`host/common/`, `host/android/`, `host/menubar-android/`); update this file when that branch merges.
+RoboDinghy is its Android sibling, on a shared core (`host/common/`, `host/common/swift/`): a Node CLI (`robodinghy`, `host/android/`) runs Google's Android Emulator headless, each Android app gets its own Mac window through scrcpy, a menu-bar app (`host/menubar-android/`) fronts it, and a helper APK (`guest-android/`) exports the app list and icons. Design: `docs/design/android-companion.md` and `docs/design/robodinghy-spec.md`.
 
-**Production** is three things: any user's install (they update by pulling `main`), the owner's own daily install on the development Mac, and the owner's Windows VM with its data.
+State: WinDinghy 0.3.0, public on GitHub, three tagged releases (`v0.1.0` to `v0.3.0`). RoboDinghy 0.1.0 is a preview, never released: no `robodinghy-v*` tag until it is folded into one app that runs several guest systems (owner, 2026-12-04; see Decision log).
+
+**Production** is four things: any user's install (they update by pulling `main`), the owner's own daily install on the development Mac, and the owner's Windows and Android VMs with their data.
 
 ## Quick Command Matrix
 *There is no task runner yet. Write "none yet" until one exists; do not invent commands.*
-* **Install / Setup:** `brew install qemu node` plus the FreeRDP build dependencies listed in `scripts/build-freerdp.sh`
-* **Lint & Typecheck:** none yet (`node --check host/*.mjs` is the only syntax check in use)
+* **Install / Setup:** `brew install qemu node` plus the FreeRDP build dependencies listed in `scripts/build-freerdp.sh`. RoboDinghy: `robodinghy setup` installs the Android SDK pieces with `sdkmanager`, and OpenJDK and scrcpy from Homebrew when missing.
+* **Lint & Typecheck:** `scripts/check.sh` (`node --check` on every Node file, `swiftc -typecheck` on both apps). No linter.
 * **Unit Tests:** none yet
 * **Live Dev Integration Tests:** none yet; the manual pass is `docs/RELEASING.md` step 1 (clean install, launch an app, snapshot and rewind, package install, folder sharing)
-* **Full Build:** `host/menubar/build.sh` (this **replaces the installed app** at `~/Applications/WinDinghy.app`; set `APP=` to build elsewhere)
+* **Full Build:** none yet as one command (no root `build.sh`; see gaps). Today: `host/menubar/build.sh` and `host/menubar-android/build.sh` (each **replaces the installed app** in `~/Applications`; set `APP=` to build elsewhere), `guest-android/build.sh` (helper APK)
 * **Native client build:** `scripts/build-freerdp.sh`
-* **Whole gate:** `scripts/check.sh` (parse, versions, type-check both apps). CI runs the same on GitHub.
+* **Whole gate:** `scripts/check.sh` (parse, versions, type-check both apps). CI (`.github/workflows/ci.yml`) runs the same on every push.
 * **Enable local CI once per clone:** `scripts/install-hooks.sh`. The pre-push hook then runs the gate and installs both menu-bar apps in `~/Applications` (`scripts/deploy-local.sh`); `SKIP_CI=1` / `SKIP_DEPLOY=1` skip.
 * **Release:** `scripts/release.sh <windinghy|robodinghy> X.Y.Z` bumps, tags (`vX.Y.Z` / `robodinghy-vX.Y.Z`) and stops; pushing the tag to `origin` (GitHub) creates the release from CHANGELOG.md.
-* **Environment check:** `dinghy doctor`
-* **Run:** `dinghy <command>`; `dinghy about` shows installed versus tested versions
+* **Environment check:** `dinghy doctor`, `robodinghy doctor`
+* **Run:** `dinghy <command>` and `robodinghy <command>`; `about` on either shows installed versus tested versions
 
 ## Playbooks that apply
 * **publishing-and-mirrors:** the repository is public, and `main` is what users receive.
 * **forks-and-vendoring:** it carries a patch set against a pinned FreeRDP commit and ships a rebuilt WinBoat guest server.
 * **deploy-backup-operations:** it manages a VM with irreplaceable user data, snapshots, export and import.
-* **data-formats-and-saves:** configuration file, launcher bundles, VM folder layout, and the guest policy file are persisted formats.
+* **data-formats-and-saves:** configuration files, launcher bundles, VM folder layouts, VM export folders (`.windinghyvm`, `.robodinghyvm`), and the guest policy file are persisted formats.
 * **unattended-runs:** multi-agent build runs have been used on this repository.
+* **equivalence-and-performance:** the shared-core extraction had to leave WinDinghy's behavior unchanged (`docs/design/robodinghy-spec.md`, hard rule 1), and so do the one-app merge and the WinBoat replacement planned on 2026-12-04.
 
 Not listed: provenance-and-clean-room (WinBoat is used under its license with attribution, not clean-room).
 
 ## Local rule documents
 * `docs/RELEASING.md`: versioning and the release checklist.
-* `docs/COMPATIBILITY.md` and `host/compat.json`: the tested set of versions.
+* `docs/COMPATIBILITY.md`, `host/compat.json` and `host/android/compat.json`: the tested sets of versions.
 * `NOTICE.md`, `LICENSE`, `LICENSE.winboat`: credits, non-affiliation statements, upstream license.
 * `docs/ROADMAP.md`: product decisions and future work.
 * `docs/design/`: design documents. Each should carry a status line (contract §10).
@@ -48,32 +51,36 @@ None.
 ## Kickoff answers
 * **Versioning and changelog:** Semantic Versioning, Keep a Changelog, per `docs/RELEASING.md`. Decided 2026-11-20.
 * **Update channel:** the updater (`host/dinghy-update.sh`) fast-forwards the checked-out branch from `origin`. It does not consult tags. **Every push to `main` on `origin` reaches users.**
+* **What a push triggers:** CI (`.github/workflows/ci.yml`) on every branch; a `v*` or `robodinghy-v*` tag pushed to `origin` creates a GitHub release (`.github/workflows/release.yml`). Locally, the pre-push hook (`.githooks/pre-push`, enabled through `core.hooksPath`) runs the gate and, when the pushed commit is the checked-out one, rebuilds and reinstalls both menu-bar apps on the development Mac.
 * **Remotes:** `home` is the home remote (private); `origin` is the public host. Push to both for `main` and release tags; push work in progress to `home` only.
-* **Public:** yes (owner's list, 2026-11-28).
+* **Public:** yes (owner's list, 2026-11-28). This layer is published as written, without the private home-remote name or home-directory paths (owner, 2026-12-04; open decision 8c for this repository).
 * **Test environments:** a throwaway VM created for the purpose. Never the owner's daily VM.
 * **Installed copy versus working tree:** not separated yet; see Contract gaps.
-* **Targets:** Apple Silicon Macs, macOS 14 or later; tested on macOS 27. Guest: Windows 11 24H2 ARM64.
+* **Targets:** Apple Silicon Macs, macOS 14 or later; tested on macOS 27. Guests: Windows 11 24H2 ARM64; Android 17 (API 37.0) arm64, Google Play and AOSP images.
 * **License and attribution:** this project's license in `LICENSE`; WinBoat credited in `NOTICE.md` and `LICENSE.winboat`; not affiliated with Microsoft or WinBoat (owner, 2026-11-20).
 * **Organization-managed machines:** an earlier test VM was joined to an employer's domain (contract §9, SAFE-003). Do not change policy or security settings on such a VM, or suppress its notices, without a specific go-ahead.
 * **Disk budget:** the internal disk is tight. A VM is 30 GB or more. Check free space first (contract §1 Resource Preflight).
-* **Sibling products:** RoboDinghy (Android), on the `android-companion` branch.
+* **Sibling products:** RoboDinghy (Android), merged into `main` on 2026-12-04 as an unreleased preview. Direction: one app with a driver per guest system (owner, 2026-12-04; see Decision log).
 * **Localization:** not yet asked. All strings are inline English today.
 * **Opening windows:** not yet asked for this repository. Never send synthetic keystrokes or clicks to the desktop (contract §9).
 * **Supported editions for the Android sibling:** Google Play and AOSP only; no microG or rooting tooling (owner, 2026-11-27).
 
 ## Naming table
-| Namespace | Value |
-|---|---|
-| Display name | WinDinghy |
-| CLI | `dinghy` |
-| Configuration directory | `~/.config/windinghy` (legacy: `~/.config/winboat-mac`) |
-| Data directory | `~/Library/Application Support/WinDinghy/` (`vm`, `cache`) |
-| Launchers | `~/Applications/WinDinghy/` |
-| Bundle identifiers | `app.windinghy.menubar`; launchers `app.windinghy.<slug>` |
-| Keychain service | `windinghy` |
-| Environment variable prefixes | `DINGHY_` and `WINDINGHY_` (two in use; see gaps) |
-| Ports | host 13389 (RDP) and 17148 (guest API), forwarded to guest 3389 and 7148 |
-| Inside the guest | `WinBoat…` (inherited agent), `WinDinghy…`, and `Dinghy…` names (three schemes; see gaps) |
+These identifiers are load-bearing (contract §4 Display Name Versus Load-Bearing Name, §8 Stable Identifiers). The one-app merge and any move away from the boat names use this table as their checklist. RoboDinghy's values have one definition each: `host/android/product.mjs` and `host/menubar-android/Product.swift`.
+
+| Namespace | WinDinghy | RoboDinghy (codename) |
+|---|---|---|
+| Display name | WinDinghy | RoboDinghy |
+| CLI | `dinghy` | `robodinghy` |
+| Configuration directory | `~/.config/windinghy` (legacy: `~/.config/winboat-mac`) | `~/.config/robodinghy` |
+| Data directory | `~/Library/Application Support/WinDinghy/` (`vm`, `cache`) | `~/Library/Application Support/RoboDinghy/` (`avd`, `sdk`) |
+| Launchers | `~/Applications/WinDinghy/` | `~/Applications/RoboDinghy/` |
+| Bundle identifiers | `app.windinghy.menubar`; launchers `app.windinghy.<slug>` | `app.robodinghy.menubar`; launchers `app.robodinghy.<slug>`; helper APK `app.robodinghy.helper` |
+| Keychain service | `windinghy` | `robodinghy` (unused) |
+| Environment variable prefixes | `DINGHY_` and `WINDINGHY_` (two in use; see gaps) | `ROBODINGHY_` |
+| Ports | host 13389 (RDP) and 17148 (guest API), forwarded to guest 3389 and 7148 | emulator console 5580, adb 5581, gRPC 8580 |
+| VM export folder | `.windinghyvm` | `.robodinghyvm` |
+| Inside the guest | `WinBoat…` (inherited agent), `WinDinghy…`, and `Dinghy…` names (three schemes; see gaps) | AVD `RoboDinghy`, snapshot `robodinghy-suspend` |
 
 ## Glossary
 | Canonical name | Meaning | Aliases seen |
@@ -84,9 +91,13 @@ None.
 | launcher | a generated `.app` for one Windows app | "links" |
 | managed VM | the QEMU VM WinDinghy creates itself | |
 | advanced mode | UTM, another hypervisor, a remote host, or a custom client | |
-| guest agent | the WinBoat guest server inside Windows | "guest server" |
+| guest agent | the WinBoat guest server inside Windows (to be replaced, owner 2026-12-04) | "guest server" |
+| QEMU guest agent | `qemu-ga` inside Windows, reached over virtio-serial by `host/qga.mjs`; runs setup PowerShell and `dinghy exec` | "QGA" |
 | native client | the patched FreeRDP SDL client | "sdl-freerdp" |
-| RoboDinghy | the Android sibling product | "Android companion" |
+| RoboDinghy | the Android sibling product (codename) | "Android companion" |
+| shared core | `host/common/` (Node) and `host/common/swift/` (Swift), used by both products | "core" |
+| helper APK | RoboDinghy's in-guest exporter of the app list and icons (`guest-android/`) | |
+| guest driver | planned: the per-guest-system module behind the one app (setup, power, apps, launch, health, sharing) | |
 
 ## Active Safety Constraints (Project-Specific Registry)
 > **Governance Rule:** Every feature, background job, script, and refactor in this repository MUST honor all constraints listed below and in the global registry. Entries are append-only: loosening or removing one needs an owner directive and a dated `docs/adr/` entry.
@@ -98,7 +109,7 @@ None.
 * **[SAFE-WD-005] The updater never updates a checkout with local changes or diverged history.** Enforced in `host/dinghy-update.sh`.
 * **[SAFE-WD-006] The logon banner is suppressed only by an explicit opt-in** (`--no-banner`) that shows a network-policy warning.
 * **[SAFE-WD-007] Remote hosts in advanced mode carry an encrypted-VPN warning.** The guest API is unauthenticated plain HTTP; it must not be exposed beyond the host.
-* **[SAFE-WD-008] Never set the Android emulator's experimental desktop flags** listed under `neverSet` in `host/android/compat.json` (on `android-companion`). They crash-loop the system UI.
+* **[SAFE-WD-008] Never set the Android emulator's experimental desktop flags** listed under `neverSet` in `host/android/compat.json`. They crash-loop the system UI.
 * **[SAFE-WD-009] The Bridge Thing controller is shelved** (owner, 2026-11-27, over security concerns). Do not build it unprompted.
 * **[SAFE-WD-010] A data disk image is never deleted by WinDinghy, and Windows-side formatting touches only a blank disk with WinDinghy's data-disk serial.** Enforced in `host/dinghy.mjs`: `vm disk detach` only clears `vmDataDisk`; `dataDiskPath` refuses an image inside the VM folder (which `vm move` and reinstall remove); `dataDiskFormat` matches the serial's first word exactly, the image's size, not boot and not system, and refuses unless the disk is RAW. Checked against the live VM on 2026-12-04: a mismatched serial and a second format both refused without touching the disk.
 
@@ -115,9 +126,9 @@ Found 2026-11-28 by reading the code; items marked *(by reading)* were not repro
 8. **§6 Binaries carry provenance.** `payload/nssm.exe` (an x86-64 binary in an ARM64 guest) and `payload/server/winboat_guest_server.exe` have no recorded source, version, hash, or rebuild steps.
 9. **§6 Downloads are pinned and verified.** The driver image comes from a floating address with no hash, and a partial download can be accepted as complete. *(by reading)*
 10. **§3 Machine interfaces between components.** The Swift app matches the CLI's human wording and discards the stream errors arrive on.
-11. **§3 Extract before the second copy** (on `android-companion`). About 60% of the Android app's Swift is copied from this one; fixes for stuck progress, a data race, and a never-stopping poll exist only in the copy.
+11. **§3 Extract before the second copy.** About 60% of RoboDinghy's Swift app is copied from WinDinghy's; fixes for stuck progress, a data race, and a never-stopping poll exist only in the copy. On 2026-12-04 the copy was about 2,750 lines against WinDinghy's 3,270, with about 550 in the shared kit. Planned to close with the one-app merge.
 12. **§9 One destructive-action policy.** Three confirmation mechanisms in the CLI, including dialogs raised from core code and a "print and exit 0" refusal.
-13. **§7 One-command check before the first release.** No tests, lint, CI, or task runner.
+13. **§7 One-command check before the first release.** Partly met: `scripts/check.sh` (syntax, version consistency, Swift type-checks) runs locally and in CI. Still missing: lint, and unit tests for pure functions (quoting, sanitizing, parsing, error classification). Updated 2026-12-04.
 14. **§4 Naming table first.** Two environment-variable prefixes on the host and three naming schemes in the guest.
 15. **§4 A threshold used twice is one symbol.** "Clock is wrong" is 30, 60, or 120 seconds depending on the call site.
 16. **§4 No blind replace in strings.** A setting description in the shipped app reads "The delayBox.value applies when…".
@@ -125,15 +136,17 @@ Found 2026-11-28 by reading the code; items marked *(by reading)* were not repro
 18. **§5 Localization.** No user-facing string goes through a translation key.
 19. **§10 Status docs.** `docs/ROADMAP.md` lists shipped work as still to do; the built-in help omits most commands.
 20. **§6 Security trade-offs are documented.** The antivirus exclusion, firewall openings, ignored RDP certificate, and bypassed hardware checks are not in the user docs.
+21. **§6 Downloads are pinned and verified / §7 Pinned inputs.** RoboDinghy's setup installs `emulator` and `platform-tools` through `sdkmanager`, and scrcpy and OpenJDK from Homebrew, at whatever version is current. `host/android/compat.json` records the tested versions, but setup does not enforce them. *(by reading, 2026-12-04)*
+22. **§1 Home remote first.** `fix/menu-search-focus` is on `origin` (public) but not on `home`. Found 2026-12-04.
 
 ## Handoff
-* **Layout:** `dinghy` (wrapper) → `host/dinghy.mjs` (CLI), `host/vm.mjs` (QEMU), `host/guest.mjs` and `host/qga.mjs` (guest transport), `host/menubar/` (app), `payload/` (guest setup), `patches/` + `scripts/` (native client), `host/compat.json` (tested versions).
-* **Toolchain pins:** FreeRDP commit in `patches/freerdp-base-commit.txt` and `host/compat.json`; QEMU and Node come from Homebrew, unpinned.
-* **Build side effects:** `host/menubar/build.sh` overwrites the installed app. The patched client builds into the ignored `vendor/`.
-* **Open branches:** `fix/menu-search-focus` (one commit, on both remotes, not merged); `android-companion`.
-* **Needs owner:** run the 0.3.0 clean-install validation; decide the update channel (tags or branch head); decide whether the two public commits of `fix/menu-search-focus` merge to `main`.
-* **Unverified work:** USB passthrough for non-drive devices has not been tried with real hardware, though the 0.3.0 notes list USB sharing as added. The menu search fix compiles but is untested in the real menu. Everything in Contract gaps marked *(by reading)*.
-* **Known failures:** none recorded; there is no automated check to fail.
+* **Layout:** `dinghy` (wrapper) → `host/dinghy.mjs` (CLI), `host/vm.mjs` (QEMU), `host/guest.mjs` and `host/qga.mjs` (guest transport), `host/menubar/` (app), `payload/` (guest setup), `patches/` + `scripts/` (native client), `host/compat.json` (tested versions). RoboDinghy: `robodinghy` (wrapper) → `host/android/robodinghy.mjs` (CLI) and its modules, `host/menubar-android/` (app), `guest-android/` (helper APK), `host/android/compat.json`. Shared: `host/common/`, `host/common/swift/`. Gate, hooks and release: `scripts/`, `.githooks/`, `.github/workflows/`.
+* **Toolchain pins:** FreeRDP commit in `patches/freerdp-base-commit.txt` and `host/compat.json`; QEMU and Node come from Homebrew, unpinned. Android Emulator 37.3.10, scrcpy 5.0.1 and system-image revisions are recorded as tested in `host/android/compat.json` but not enforced (gap 21).
+* **Build side effects:** both apps' `build.sh` overwrite the installed apps, and so does a push from this checkout through the pre-push hook. The patched client builds into the ignored `vendor/`.
+* **Open branches:** `fix/menu-search-focus` (one commit, `c61e9f1`, on `origin` only, not merged); `android-companion` and `contract-layer`, merged into `main` on 2026-12-04, to be deleted on both remotes once `main` is pushed (owner, 2026-12-04).
+* **Needs owner:** run the 0.3.0 clean-install validation; decide the update channel (tags or branch head); decide whether the one public commit of `fix/menu-search-focus` merges to `main`, and push it to `home` or delete it; decide target tiers; choose the product name and theme for the one app (after WinBoat is replaced); record the answer to open decision 8c and the proposals below at the next contract session.
+* **Unverified work:** USB passthrough for non-drive devices has not been tried with real hardware, though the 0.3.0 notes list USB sharing as added. The menu search fix compiles but is untested in the real menu. Everything in Contract gaps marked *(by reading)*. On the merged branch, `7e4ded4` (RoboDinghy and the shared-core extraction), `1420c68` (VM location, safer move), `2dc232b` (local CI and releases) and `2727fb6` (Right Shift hotkeys) carry no verification note. Evidence for them: the owner's daily install, built from `8f8b44e` and running this checkout's CLI, and the owner's statement on 2026-12-04, "We currently have windows and android working very well". Dev Drive formatting (`vm disk format` without `--ntfs`) was not run.
+* **Known failures:** none. `scripts/check.sh` passed at `2727fb6` on the development Mac (2026-12-04).
 * **Testing notes:** RemoteApp fails if the same Windows user is signed in on the VM's console. Do not test with `notepad.exe` (a Store stub that exits); use `charmap.exe`. Retina needs `/scale-desktop:100 /scale-device:100`.
 
 ## Decision log
@@ -144,8 +157,15 @@ Found 2026-11-28 by reading the code; items marked *(by reading)* were not repro
 | 2026-11-20 | Ask as little as possible of the user; drive everything from setup, fix, and commands | ease for a new user | decided |
 | 2026-11-23 | USB drives are not supported as USB devices; offer their volumes as folder shares | macOS keeps drives; the workaround needed repeated admin prompts | decided |
 | 2026-11-27 | Bridge Thing controller shelved | possible security holes for a nice-to-have | decided |
-| 2026-11-27 | Android sibling is a separate app in this repository on a shared core | different users; one-VM assumptions in the code | decided |
+| 2026-11-27 | Android sibling is a separate app in this repository on a shared core | different users; one-VM assumptions in the code | superseded 2026-12-04 |
 | 2026-11-28 | `home` remote added; this project is public | home remote first | decided |
+| 2026-12-04 | Merge `android-companion` into `main`; RoboDinghy stays an unreleased preview with no `robodinghy-v*` tag until the one-app merge | the branch also carries WinDinghy work; released codename identifiers would need a migration later. Agent's proposal; owner: "Let's do it as proposed" | decided |
+| 2026-12-04 | One app runs several guest systems, with a driver per system; one VM per kind of system first, several of one kind later. Supersedes the 2026-11-27 decision | duplicated Swift app, memory shared across VMs, one app list and file handling. Agent's proposal, approved by the owner; design document owed | decided |
+| 2026-12-04 | Replace WinBoat's guest server with our own agent, starting with the QEMU guest agent for the managed VM; WinBoat's server stays as the advanced-mode fallback for remote machines until our agent covers them | WinDinghy uses four of its routes; the binary cannot be rebuilt from this repository; unauthenticated HTTP. Agent's proposal, approved by the owner | decided |
+| 2026-12-04 | Linux guests come after the one-app work, starting with a spike (Weston RDP RemoteApp; Virtualization.framework versus QEMU) | order only; whether Linux ships is not decided | decided |
+| 2026-12-04 | macOS guests are out of scope | owner: "I don't think macos vm's fit our model though since the integration is the goal" | decided |
+| 2026-12-04 | The boat theme may be dropped along with WinBoat | owner: "we'll have to figure out dropping the boat theming with the replacement of winboat, but that's a later concern" | tentative |
+| 2026-12-04 | This layer is published as written in the public repository, without the private home-remote name or home-directory paths | open decision 8c, answered for this repository | decided |
 
 ## Lessons
 * **A generated launcher must not embed a versioned tool path.** A Homebrew upgrade removed Node's versioned directory and every launcher fell back to a different client.
@@ -160,4 +180,16 @@ Found 2026-11-28 by reading the code; items marked *(by reading)* were not repro
 * A backslash in PowerShell or regex text inside a JavaScript template literal disappears (`\s` becomes `s`): avoid backslashes in generated PowerShell, or double them (2026-12-04).
 
 ## Communication log
-Entries for this repository are in the global log (COMM-013 to COMM-024) in the `agents.md` repository.
+Entries for this repository are in the global log (COMM-013 to COMM-024) in the `agents.md` repository. Entries below are not yet numbered there; they move at the next contract session.
+
+* **A layer on an unmerged branch reported as missing** · stale-instruction · 2026-12-04 · resolved
+  * **Said:** the stub `AGENTS.md` on `android-companion` (2026-11-30) read "Contract version checked: none. No layer existed", "the full layer … is still owed".
+  * **Understood:** (agent) this repository had no audited layer; the agent told the owner so.
+  * **Meant:** a full 2.0.0 layer had been on `contract-layer` since 2026-11-28. The stub pointed there only for safety entries, and had gained SAFE-WD-010, which the full layer lacked.
+  * **Cost:** one wrong statement to the owner, corrected in the same session before any change; two diverging copies of the layer for four days.
+  * **Rule:** read the branch a stub points to before reporting on the layer; see the proposal below.
+
+## Proposed for the global contract
+* **A layer waiting on `contract-layer` is invisible to other branches** (`MAINTAINING.md` §3, Giving a repository its layer, step 6). Evidence: the entry above. Proposal: once the owner has read the layer, merge it into every active branch; until then, a stub on another branch copies the layer's version line and names the branch. 2026-12-04.
+* **Lessons registry:** the template-literal backslash lesson above is not specific to this repository. 2026-12-04.
+* **Open decision 8c:** answered for this repository (Decision log, 2026-12-04); record it in `registries/open-decisions.md`.
