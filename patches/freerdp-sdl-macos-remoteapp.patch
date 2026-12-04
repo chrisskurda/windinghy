@@ -155,6 +155,28 @@ index bcb37bf..c45876d 100644
  				showError = true;
  				getDialog().showError(error_msg);
  			}
+diff --git a/client/SDL/SDL3/sdl_input.cpp b/client/SDL/SDL3/sdl_input.cpp
+index bc2b8ca..50fb28c 100644
+--- a/client/SDL/SDL3/sdl_input.cpp
++++ b/client/SDL/SDL3/sdl_input.cpp
+@@ -457,7 +457,7 @@ bool sdlInput::prefToEnabled()
+ {
+ 	bool enabled = true;
+ 	const auto& m = getSdlMap();
+-	for (const auto& val : SdlPref::instance()->get_array("SDL_KeyModMask", { "KMOD_RSHIFT" }))
++	for (const auto& val : SdlPref::instance()->get_array("SDL_KeyModMask", { "KMOD_NONE" }))
+ 	{
+ 		auto it = m.find(val);
+ 		if (it != m.end())
+@@ -480,7 +480,7 @@ uint32_t sdlInput::prefToMask()
+ {
+ 	const auto& m = getSdlMap();
+ 	uint32_t mod = SDL_KMOD_NONE;
+-	for (const auto& val : SdlPref::instance()->get_array("SDL_KeyModMask", { "KMOD_RSHIFT" }))
++	for (const auto& val : SdlPref::instance()->get_array("SDL_KeyModMask", { "KMOD_NONE" }))
+ 	{
+ 		auto it = m.find(val);
+ 		if (it != m.end())
 diff --git a/client/SDL/SDL3/sdl_rail.cpp b/client/SDL/SDL3/sdl_rail.cpp
 index 2fa1bd2..6b251ba 100644
 --- a/client/SDL/SDL3/sdl_rail.cpp
@@ -344,3 +366,16 @@ index 34e8c65..38f71dd 100644
  	std::unique_ptr<SDL_Window, void (*)(SDL_Window*)> window(createDummy(id), SDL_DestroyWindow);
  	if (!window)
  		return {};
+diff --git a/client/SDL/common/sdl_prefs.cpp b/client/SDL/common/sdl_prefs.cpp
+index a9af868..ab257cc 100644
+--- a/client/SDL/common/sdl_prefs.cpp
++++ b/client/SDL/common/sdl_prefs.cpp
+@@ -178,7 +178,7 @@ void SdlPref::print_config_file_help(int version)
+ 	std::cout << "    SDL_KeyModMask" << std::endl;
+ 	std::cout << "      Defines the key combination required for SDL client shortcuts."
+ 	          << std::endl;
+-	std::cout << "      Default KMOD_RSHIFT" << std::endl;
++	std::cout << "      Default KMOD_NONE (hotkeys off in WinDinghy; set e.g. [\"KMOD_RSHIFT\"] to enable)" << std::endl;
+ 	std::cout << "      An array of SDL_Keymod strings as defined at "
+ 	             ""
+ 	          << url << "/SDL_Keymod" << std::endl;
