@@ -20,6 +20,7 @@ bumps may include breaking changes).
 - A VM folder, ISO or firmware path containing a comma broke QEMU's command line; paths are now quoted for QEMU.
 - A guest command that ran past its timeout was reported like any other agent failure (`qga.mjs` now exits 3 for it).
 - Native client: Right Shift works as a plain Shift key. FreeRDP's built-in hotkeys (Right Shift + M minimize, D disconnect, R, G, Return) are off by default; `SDL_KeyModMask` in `~/.config/freerdp/sdl-freerdp.json` turns them back on.
+- Menu bar search: typing could match only the Favorites rows instead of every app, because the search box did not reliably get keyboard focus when the menu opened.
 
 ## [0.3.0] - 2026-11-25
 
