@@ -1540,6 +1540,22 @@ async function vmAutoStart(cfg, atLogin) {
     const t = VM.tools();
     if (!t.ok) throw new Error(t.installed ? "Can't auto-start Windows: QEMU is installed but won't run. Try: brew reinstall qemu" : "Can't auto-start Windows: QEMU isn't installed. Run: brew install qemu");
     say(VM.hasState(cfg) ? "Restoring Windows from its saved state..." : "Starting Windows...");
+    VM.start(cfg);
+    if (!await waitFor(() => guestApiUp(cfg), 300, 4000)) throw new Error("Windows started but the guest server didn't answer in 5 minutes.");
+    say("Online.");
+    await syncClockAfterResume(cfg);
+    usbReattach(cfg);
+    autoApplyFolders(cfg, { force: true });
+}
+
+// Re-attach the USB devices shared with Windows (they were released when the VM last stopped or saved).
+function usbReattach(cfg) {
+    if (!Array.isArray(cfg.usbShared) || !cfg.usbShared.length) return;
+    const r = VM.usbSync(cfg);
+    if (r.attached.length) say(`Shared USB: ${r.attached.join(", ")}`);
+    for (const f of r.failed) say(`WARN: couldn't share USB ${f.id}: ${f.error}`);
+}
+
 // Snapshots off (config vmSnapshots): no snapshot is taken and the VM's state is never saved. Existing
 // snapshots stay until the owner deletes them (SAFE-WD-004 and the contract: delete only what you created,
 // and only when asked).
@@ -1559,22 +1575,6 @@ function snapshotsLeftBehind(cfg) {
         const n = VM.snapshotList(cfg).length;
         return n ? `\n\n${n} existing snapshot${n === 1 ? "" : "s"} still use disk space. Delete with: dinghy vm snapshot-delete <name> (see: dinghy vm snapshots)` : "";
     } catch { return ""; }
-}
-
-    VM.start(cfg);
-    if (!await waitFor(() => guestApiUp(cfg), 300, 4000)) throw new Error("Windows started but the guest server didn't answer in 5 minutes.");
-    say("Online.");
-    await syncClockAfterResume(cfg);
-    usbReattach(cfg);
-    autoApplyFolders(cfg, { force: true });
-}
-
-// Re-attach the USB devices shared with Windows (they were released when the VM last stopped or saved).
-function usbReattach(cfg) {
-    if (!Array.isArray(cfg.usbShared) || !cfg.usbShared.length) return;
-    const r = VM.usbSync(cfg);
-    if (r.attached.length) say(`Shared USB: ${r.attached.join(", ")}`);
-    for (const f of r.failed) say(`WARN: couldn't share USB ${f.id}: ${f.error}`);
 }
 
 // quit / idle / save / pause. "save" falls back to a normal shutdown, with the reason, when it can't be done.

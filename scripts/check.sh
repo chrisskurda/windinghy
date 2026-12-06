@@ -1,6 +1,7 @@
 #!/bin/bash
 # The gate: everything CI runs, runnable locally. `scripts/check.sh [--tag vX.Y.Z | --tag robodinghy-vX.Y.Z]`
 #   - every Node file parses
+#   - the CLI starts in an isolated HOME
 #   - versions agree (RoboDinghy: product.mjs and compat.json); with --tag, the tag matches its product's VERSION
 #   - both menu-bar apps type-check (skipped with SKIP_SWIFT=1, or where swiftc is missing)
 set -uo pipefail
@@ -11,6 +12,12 @@ fail() { echo "FAIL: $*" >&2; bad=1; }
 for f in host/*.mjs host/android/*.mjs host/common/*.mjs; do
     node --check "$f" 2>/dev/null || fail "$f doesn't parse"
 done
+
+# Smoke: the CLI starts and its names resolve (a parse check can't see a misplaced declaration). Isolated HOME.
+smoke_home="$(mktemp -d)"
+[ "$(HOME="$smoke_home" node host/dinghy.mjs config vmSnapshots 2>&1)" = "on" ] || fail "dinghy doesn't run (config vmSnapshots)"
+HOME="$smoke_home" node host/dinghy.mjs config vmSnapshots off 2>&1 | grep -q "Snapshots are off" || fail "dinghy config vmSnapshots off doesn't print the risk warning"
+rm -rf "$smoke_home"
 
 win="$(sed -n 's/^const VERSION = "\([^"]*\)".*/\1/p' host/dinghy.mjs | head -1)"
 robo="$(sed -n 's/^export const VERSION = "\([^"]*\)".*/\1/p' host/android/product.mjs | head -1)"
