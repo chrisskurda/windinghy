@@ -441,36 +441,23 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSSearchFiel
 
     // ---------- guest polling ----------
 
-    func fetchJSON(_ route: String, timeout: TimeInterval = 4, done: @escaping ([String: Any]?) -> Void) {
-        guard let url = URL(string: "http://\(cfg.host):\(cfg.apiPort)\(route)") else { done(nil); return }
-        var req = URLRequest(url: url); req.timeoutInterval = timeout
-        URLSession.shared.dataTask(with: req) { data, resp, _ in
-            var result: [String: Any]? = nil
-            if let data, (resp as? HTTPURLResponse)?.statusCode == 200 {
-                result = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
-            }
-            DispatchQueue.main.async { done(result) }
-        }.resume()
-    }
 
     func poll() {
         cfg = WBConfig.load()  // pick up dinghy's self-repaired host
         refreshSnapshots()
         vmPaused = vmProcessAlive() && FileManager.default.fileExists(atPath: cfg.vmDir + "/qemu.paused")
-        fetchJSON("/health") { [weak self] health in
+        // One CLI call answers health and metrics: the managed VM has no HTTP server to ask.
+        runDinghyCapture(["status", "--json"]) { [weak self] _, text in
             guard let self else { return }
-            self.online = health?["status"] as? String == "ok"
+            let st = lastJSON(text) as? [String: Any]
+            self.online = st?["guest"] as? Bool == true
             self.updateBadge()
             self.checkIdle()
             if self.online {
-                self.fetchJSON("/metrics") { [weak self] m in
-                    guard let self, let m else { return }
-                    let cpu = (m["cpu"] as? [String: Any])?["usage"] as? Double ?? 0
-                    let ram = m["ram"] as? [String: Any]
-                    let used = Double(ram?["used"] as? Int ?? 0) / 1024
-                    let total = Double(ram?["total"] as? Int ?? 0) / 1024
-                    self.metricsLine = String(format: "CPU %.0f%%  ·  RAM %.1f / %.1f GB", cpu, used, total)
-                }
+                let cpu = (st?["cpu"] as? NSNumber)?.doubleValue ?? 0
+                let used = ((st?["ramUsed"] as? NSNumber)?.doubleValue ?? 0) / 1024
+                let total = ((st?["ramTotal"] as? NSNumber)?.doubleValue ?? 0) / 1024
+                self.metricsLine = String(format: "CPU %.0f%%  ·  RAM %.1f / %.1f GB", cpu, used, total)
             } else {
                 self.metricsLine = ""
                 if !self.vmPaused { self.rediscoverGuest() }   // a frozen VM isn't lost
@@ -1180,24 +1167,14 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSSearchFiel
             var apiOk = false
             var skewSec: Double? = nil
             let sem = DispatchSemaphore(value: 0)
-            var req = URLRequest(url: URL(string: "http://\(c.host):\(c.apiPort)/health")!)
-            req.timeoutInterval = 3
-            URLSession.shared.dataTask(with: req) { _, resp, _ in
-                if let http = resp as? HTTPURLResponse {
-                    apiOk = http.statusCode == 200
-                    if let dateStr = http.value(forHTTPHeaderField: "Date") {
-                        let fmt = DateFormatter()
-                        fmt.dateFormat = "EEE, dd MMM yyyy HH:mm:ss zzz"
-                        fmt.locale = Locale(identifier: "en_US_POSIX")
-                        if let guestDate = fmt.date(from: dateStr) {
-                            skewSec = abs(guestDate.timeIntervalSinceNow)
-                        }
-                    }
-                }
+            dinghyCLI.capture(["status", "--json"]) { _, text in
+                let st = lastJSON(text) as? [String: Any]
+                apiOk = st?["guest"] as? Bool == true
+                skewSec = (st?["skewSec"] as? NSNumber)?.doubleValue
                 sem.signal()
-            }.resume()
-            _ = sem.wait(timeout: .now() + 4)
-            check(apiOk, "Guest agent reachable (\(c.host):\(c.apiPort))",
+            }
+            _ = sem.wait(timeout: .now() + 20)
+            check(apiOk, "Guest agent reachable",
                   c.vmBackend == "qemu" ? "Choose \"Start Windows VM\" from this menu (or run: dinghy vm start)." : "Start the VM in UTM. If the agent was never installed, choose \"Set Up Windows VM…\" from this menu.")
             if apiOk, let skew = skewSec {
                 check(skew < 120, "Guest clock skew \(Int(skew))s",

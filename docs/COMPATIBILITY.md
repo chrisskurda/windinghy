@@ -6,7 +6,7 @@ Each WinDinghy release is validated against one set of components. The machine-r
 |---|---|---|
 | WinDinghy | 0.3.0 | |
 | Windows | **11 24H2, build 26100, ARM64** (validated at 26100.4349) | Retail ISO from Microsoft. Pro edition. 25H2 shares this servicing branch but has not been validated. |
-| WinBoat guest agent | based on **v0.9.0** (`0.9.0-mac`) | Latest upstream seen: v0.9.2 (2026-11-20). Not merged automatically. |
+| WinBoat guest server and scripts | based on **v0.9.0** (`0.9.0-mac`) | Latest upstream seen: v0.9.2 (2026-11-20). Not merged automatically. The managed VM no longer installs the server; it runs the scripts through the QEMU guest agent. |
 | FreeRDP | 3.33.2-dev0, commit `6fd1571` | Patched SDL3 client. Includes a read-only share patch. |
 | QEMU | 11.1.3 (minimum 9.0) | Homebrew. Newer versions probably work but are untested. |
 | macOS | 27 (minimum 14) | |

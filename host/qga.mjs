@@ -140,7 +140,9 @@ try {
             if (r.eof) break;
         }
         await agent.call("guest-file-close", { handle: h });
-        process.stdout.write(Buffer.concat(chunks));
+        // Wait for the write to finish: exiting right after it drops whatever the pipe hasn't taken
+        // yet (a pipe holds 64 KiB), which cut every pulled file at 65536 bytes.
+        await new Promise(resolve => process.stdout.write(Buffer.concat(chunks), resolve));
     } else if (cmd === "push") {
         const data = readStdin();
         const h = await agent.call("guest-file-open", { path: args[0], mode: "wb" });

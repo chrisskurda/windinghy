@@ -29,7 +29,11 @@ async function http(cfg, route) {
     return res.json();
 }
 
-function scriptText(name) {
+// SAFE-WD-011: the only scripts this module will ever send to the guest. A name outside this list is refused.
+const BUNDLED_SCRIPTS = new Set(["apps.ps1"]);
+
+export function bundledScript(name) {
+    if (!BUNDLED_SCRIPTS.has(name)) throw new Error(`Refusing to run "${name}" in the guest: not a bundled script.`);
     for (const d of SCRIPT_DIRS) { try { return fs.readFileSync(path.join(d, name)); } catch {} }
     throw new Error(`The bundled guest script ${name} is missing.`);
 }
@@ -39,9 +43,10 @@ function scriptText(name) {
 function runScript(cfg, name) {
     const base = `C:\\Windows\\Temp\\dinghy-${crypto.randomBytes(6).toString("hex")}`;
     const script = `${base}-${name}`, out = `${base}.out`;
-    if (!G.push(cfg.vmName, script, scriptText(name))) throw new Error("Couldn't copy the script to the guest.");
+    if (!G.push(cfg.vmName, script, bundledScript(name))) throw new Error("Couldn't copy the script to the guest.");
     try {
-        const r = G.exec(cfg.vmName, ["cmd.exe", "/c", `powershell.exe -NoProfile -ExecutionPolicy Bypass -File ${script} > ${out}`], { timeout: 120000 });
+        const r = G.exec(cfg.vmName, ["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command",
+            `& '${script}' | Out-File -Encoding utf8 -FilePath '${out}'`], { timeout: 120000 });   // UTF-8 file: a console redirect mangles ® and similar
         if (r.timedOut) throw new Error(`${name} timed out in the guest.`);
         if (r.status !== 0) throw new Error(`${name} failed in the guest (exit ${r.status}).`);
         const buf = G.pull(cfg.vmName, out);

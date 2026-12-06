@@ -82,7 +82,7 @@ host/guest.mjs       talks to the guest (QEMU agent, or UTM in advanced mode)
 host/compat.json     the tested versions
 host/menubar/        the SwiftUI window and menu-bar app
 host/dinghy-update.sh  updater logic
-payload/             installed in the VM: setup.ps1 and WinBoat's guest server
+payload/             installed in the VM: setup.ps1, guest scripts and (UTM or remote machines only) WinBoat's guest server
 patches/ scripts/    the patched FreeRDP client and how to build it
 docs/                guide, compatibility, roadmap, design notes
 ```

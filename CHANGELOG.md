@@ -9,6 +9,7 @@ bumps may include breaking changes).
 ## [Unreleased]
 
 ### Added
+- `dinghy status --json [--no-metrics]`: one JSON line with guest health, RDP, CPU/memory/disk and clock skew; the menu-bar app uses it instead of calling the guest over HTTP.
 - Option to turn snapshots and saved state off (`dinghy config vmSnapshots off`, or Resources > Power > "Use snapshots and saved state"), for Macs short on disk space. Windows is then shut down normally when WinDinghy quits or sits idle; taking snapshots is refused; the menu-bar app and `dinghy` explain the risks (slower start, lost unsaved work if an app won't close, forced stop after 90 seconds, no rewind) and the app asks before turning it off. Existing snapshots stay until deleted.
 - Setup (both apps): choose where the VM lives (`--location <folder>` / Customize → Location), with free-space and external-drive warnings; a disk-space check runs before anything is downloaded.
 - RoboDinghy: install a custom system image (`--image-dir <folder>` for an unzipped emulator build such as LineageOS, or `--image <sdk id>`), behind an explicit "unsupported" confirmation in Customize.
@@ -18,6 +19,9 @@ bumps may include breaking changes).
 - `dinghy exec [--timeout s] [--json] [--ps] -- <program> [args]`: run a program in the managed VM as SYSTEM through the guest agent and pass on its output and exit code (124 past the timeout, 125 when the agent couldn't run it). For build scripts on the Mac.
 
 ### Fixed
+- `dinghy` for the managed VM no longer needs a server inside Windows: health, metrics, the app list and the clock check go through the QEMU guest agent. New VMs don't get WinBoat's guest server, its service, or the port 7148 firewall rule; re-running setup on an existing VM removes them. UTM and remote machines (advanced mode) still use it.
+- Files pulled from the guest through the agent were cut at 64 KB (the helper exited before its output was written), and anything over 1 MB failed.
+- Temporary scripts in the guest's `C:\Windows\Temp` were never deleted (a quoted `del` failed silently).
 - A VM folder, ISO or firmware path containing a comma broke QEMU's command line; paths are now quoted for QEMU.
 - A guest command that ran past its timeout was reported like any other agent failure (`qga.mjs` now exits 3 for it).
 - Native client: Right Shift works as a plain Shift key. FreeRDP's built-in hotkeys (Right Shift + M minimize, D disconnect, R, G, Return) are off by default; `SDL_KeyModMask` in `~/.config/freerdp/sdl-freerdp.json` turns them back on.

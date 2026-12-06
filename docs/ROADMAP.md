@@ -55,7 +55,7 @@ must change before it is safe over a network:
 | Channel | Today | Remote plan |
 |---|---|---|
 | RDP session | TLS/NLA, but `/cert:ignore` | Pin the server certificate per host (TOFU, store fingerprint in config; refuse on change). Optional RD Gateway (`/g:`). |
-| Guest API :7148 (app list, icons, health) | plain HTTP, no auth | Wrap in TLS with a pinned cert + shared token, or tunnel it. The WinBoat guest binary can't be changed, so front it with a small authenticated proxy on the guest bound to the public interface while the original stays on localhost. |
+| Guest API :7148 (app list, icons, health) | none for the managed VM since 2026-12-05 (it uses the QEMU guest agent); still plain HTTP, no auth, for UTM and remote hosts | A remote machine needs its own authenticated agent (TLS with a pinned cert and a shared token, or a tunnel). The WinBoat binary can't be changed, so until that agent exists, front it with a small authenticated proxy on the guest while the original stays on localhost. |
 | Setup server :8756 | plain HTTP on the bridge | Local-only by design; for remote hosts replace with an out-of-band install (signed one-liner or MSI). |
 | Credentials | Keychain, stdin to client | Keep; make them per host. |
 

@@ -2,13 +2,15 @@
 # Run inside the Windows VM in an *elevated* PowerShell:
 #   irm http://<mac-ip>:8756/setup.ps1 | iex
 #
-# Enables RDP + RemoteApp (RAIL), installs the WinBoat Guest Server as a
-# service, and opens the needed firewall ports. Idempotent - safe to re-run.
+# Enables RDP + RemoteApp (RAIL) and opens the needed firewall ports. For a VM that
+# is not run by WinDinghy (UTM, a remote PC) it also installs the WinBoat Guest Server
+# as a service. Idempotent - safe to re-run.
 
 $ErrorActionPreference = "Stop"
 $ProgressPreference = "SilentlyContinue"
 $BaseUrl = "__BASE_URL__"
 $NoLogonBanner = __NO_BANNER__   # opt-in: dinghy serve-setup --no-banner
+$InstallServer = __INSTALL_SERVER__   # $false for the managed VM: the Mac reaches it through the QEMU guest agent, so nothing listens on 7148
 $WB = "C:\Program Files\WinBoat"
 
 function Step($msg) { Write-Host "==> $msg" -ForegroundColor Cyan }
@@ -79,25 +81,37 @@ Expand-Archive -Path $zip -DestinationPath $WB -Force
 Remove-Item $zip -Force
 Ok "Payload installed to $WB"
 
-Step "Installing WinBoatGuestServer service"
-cmd /c "`"$nssm`" install WinBoatGuestServer `"$WB\server\winboat_guest_server.exe`" >nul 2>&1"
-cmd /c "`"$nssm`" set WinBoatGuestServer Start SERVICE_AUTO_START >nul 2>&1"
-cmd /c "`"$nssm`" set WinBoatGuestServer AppDirectory `"$WB\server`" >nul 2>&1"
-cmd /c "`"$nssm`" set WinBoatGuestServer Description `"WinBoat Guest Server API on port 7148`" >nul 2>&1"
-cmd /c "`"$nssm`" set WinBoatGuestServer ObjectName `"NT AUTHORITY\SYSTEM`" >nul 2>&1"
-cmd /c "`"$nssm`" restart WinBoatGuestServer >nul 2>&1"
-Start-Sleep -Seconds 2
+if ($InstallServer) {
+    Step "Installing WinBoatGuestServer service"
+    cmd /c "`"$nssm`" install WinBoatGuestServer `"$WB\server\winboat_guest_server.exe`" >nul 2>&1"
+    cmd /c "`"$nssm`" set WinBoatGuestServer Start SERVICE_AUTO_START >nul 2>&1"
+    cmd /c "`"$nssm`" set WinBoatGuestServer AppDirectory `"$WB\server`" >nul 2>&1"
+    cmd /c "`"$nssm`" set WinBoatGuestServer Description `"WinBoat Guest Server API on port 7148`" >nul 2>&1"
+    cmd /c "`"$nssm`" set WinBoatGuestServer ObjectName `"NT AUTHORITY\SYSTEM`" >nul 2>&1"
+    cmd /c "`"$nssm`" restart WinBoatGuestServer >nul 2>&1"
+    Start-Sleep -Seconds 2
 
-$svc = Get-Service WinBoatGuestServer -ErrorAction SilentlyContinue
-if (-not $svc -or $svc.Status -ne "Running") {
-    Warn "nssm service not running (status: $($svc.Status)); falling back to a scheduled task"
-    cmd /c "schtasks /create /f /tn `"WinBoatGuestServer`" /sc ONSTART /RL HIGHEST /RU SYSTEM /tr `"\`"$WB\server\winboat_guest_server.exe\`"`" >nul 2>&1"
-    cmd /c 'schtasks /run /tn "WinBoatGuestServer" >nul 2>&1'
+    $svc = Get-Service WinBoatGuestServer -ErrorAction SilentlyContinue
+    if (-not $svc -or $svc.Status -ne "Running") {
+        Warn "nssm service not running (status: $($svc.Status)); falling back to a scheduled task"
+        cmd /c "schtasks /create /f /tn `"WinBoatGuestServer`" /sc ONSTART /RL HIGHEST /RU SYSTEM /tr `"\`"$WB\server\winboat_guest_server.exe\`"`" >nul 2>&1"
+        cmd /c 'schtasks /run /tn "WinBoatGuestServer" >nul 2>&1'
+    }
+} else {
+    # Managed VM: remove a guest server left by an older WinDinghy, with its service and task.
+    Step "Removing the WinBoat guest server (not used by the managed VM)"
+    if (Test-Path $nssm) { cmd /c "`"$nssm`" remove WinBoatGuestServer confirm >nul 2>&1" }
+    cmd /c 'schtasks /delete /f /tn "WinBoatGuestServer" >nul 2>&1'
+    Remove-Item -Path (Join-Path $WB "server\winboat_guest_server.exe") -Force -ErrorAction SilentlyContinue
 }
 $ErrorActionPreference = "Stop"
 
-if (-not (Get-NetFirewallRule -DisplayName "WinBoat API 7148" -ErrorAction SilentlyContinue)) {
-    New-NetFirewallRule -DisplayName "WinBoat API 7148" -Direction Inbound -Action Allow -Protocol TCP -LocalPort 7148 -Profile Any | Out-Null
+if ($InstallServer) {
+    if (-not (Get-NetFirewallRule -DisplayName "WinBoat API 7148" -ErrorAction SilentlyContinue)) {
+        New-NetFirewallRule -DisplayName "WinBoat API 7148" -Direction Inbound -Action Allow -Protocol TCP -LocalPort 7148 -Profile Any | Out-Null
+    }
+} else {
+    Remove-NetFirewallRule -DisplayName "WinBoat API 7148" -ErrorAction SilentlyContinue
 }
 
 # --- 3b. Device fixes (unknown QEMU devices, UAS -> Bulk-Only for shared USB drives) ---
@@ -194,11 +208,15 @@ $ErrorActionPreference = "Stop"
 # --- 5. Health check ---
 Step "Health check"
 Start-Sleep -Seconds 2
-try {
-    $health = Invoke-RestMethod -Uri "http://127.0.0.1:7148/health" -UseBasicParsing -TimeoutSec 10
-    Ok "Guest server is up: $($health.status)"
-} catch {
-    Warn "Guest server not answering yet on 7148. It may need a few seconds, or check: Get-Service WinBoatGuestServer"
+if ($InstallServer) {
+    try {
+        $health = Invoke-RestMethod -Uri "http://127.0.0.1:7148/health" -UseBasicParsing -TimeoutSec 10
+        Ok "Guest server is up: $($health.status)"
+    } catch {
+        Warn "Guest server not answering yet on 7148. It may need a few seconds, or check: Get-Service WinBoatGuestServer"
+    }
+} else {
+    Ok "No guest server: WinDinghy talks to this VM through the QEMU guest agent"
 }
 
 $ips = (Get-NetIPAddress -AddressFamily IPv4 | Where-Object { $_.IPAddress -notlike "169.*" -and $_.IPAddress -ne "127.0.0.1" }).IPAddress -join ", "

@@ -12,7 +12,7 @@
     "guestServer": "0.9.0-mac",
     "latestUpstreamSeen": "v0.9.2",
     "checked": "2026-11-20",
-    "note": "WinDinghy's guest agent comes from WinBoat's guest_server at v0.9.0, rebuilt for Windows ARM64. Later WinBoat releases are not merged automatically."
+    "note": "The app-discovery scripts and (for UTM and remote hosts only) the guest server come from WinBoat at v0.9.0, the server rebuilt for Windows ARM64. Later WinBoat releases are not merged automatically."
   },
   "freerdp": {
     "baseCommit": "6fd15716c649cb28e65f787a1333459a6eae0f8c",

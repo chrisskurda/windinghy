@@ -17,6 +17,7 @@ done
 smoke_home="$(mktemp -d)"
 [ "$(HOME="$smoke_home" node host/dinghy.mjs config vmSnapshots 2>&1)" = "on" ] || fail "dinghy doesn't run (config vmSnapshots)"
 HOME="$smoke_home" node host/dinghy.mjs config vmSnapshots off 2>&1 | grep -q "Snapshots are off" || fail "dinghy config vmSnapshots off doesn't print the risk warning"
+node --input-type=module -e 'import { bundledScript } from "./host/guest-agent.mjs"; bundledScript("apps.ps1"); try { bundledScript("anything-else.ps1"); process.exit(1); } catch (e) { process.exit(/not a bundled script/.test(e.message) ? 0 : 1); }' >/dev/null 2>&1 || fail "guest-agent runs a script that is not on its bundled list (SAFE-WD-011)"
 rm -rf "$smoke_home"
 
 win="$(sed -n 's/^const VERSION = "\([^"]*\)".*/\1/p' host/dinghy.mjs | head -1)"

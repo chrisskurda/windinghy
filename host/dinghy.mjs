@@ -297,6 +297,26 @@ function writeAppBundle(cfg, dirName, displayName, rdpContent, iconBase64, tmpDi
 
 // ---------- commands ----------
 
+// dinghy status --json [--no-metrics]: one JSON line for the menu-bar app. Sizes are in MB.
+//   { guest: bool, viaAgent: bool, rdp: bool, cpu, ramUsed, ramTotal, diskUsed, diskTotal, skewSec }  (metrics keys absent when unreadable)
+async function cmdStatusJson(cfg, withMetrics) {
+    const out = { guest: false, viaAgent: GA.usesGuestAgent(), rdp: false };
+    try {
+        await GA.health(cfg);
+        out.guest = true;
+        if (withMetrics) {
+            try {
+                const m = await GA.metrics(cfg);
+                Object.assign(out, { cpu: m.cpu.usage, ramUsed: m.ram.used, ramTotal: m.ram.total, diskUsed: m.disk.used, diskTotal: m.disk.total });
+            } catch {}
+            const skew = await GA.clockSkewSeconds(cfg);
+            if (skew != null) out.skewSec = skew;
+        }
+    } catch {}
+    out.rdp = await portOpen(cfg.host, cfg.rdpPort);
+    console.log(JSON.stringify(out));
+}
+
 async function cmdStatus(cfg) {
     process.stdout.write(`Guest ${GA.usesGuestAgent() ? "agent" : `API http://${cfg.host}:${cfg.apiPort}`} ... `);
     try {
@@ -988,10 +1008,10 @@ function detectServeIp(cfg) {
 // With json=true (used by the menu-bar app) the first stdout line is
 // machine-readable: {"url": ..., "oneliner": ...}; human logs are suppressed.
 // Serves the guest payload (setup.ps1, payload.zip) and receives the logon banner.
-function startSetupServer(cfg, ip, noBanner, log = true, guestUrl = null) {
+function startSetupServer(cfg, ip, noBanner, log = true, guestUrl = null, installServer = true) {
     const baseUrl = guestUrl ?? `http://${ip}:${SETUP_PORT}`;
     const setupTemplate = fs.readFileSync(path.join(PAYLOAD_DIR, "setup.ps1"), "utf8");
-    const setupScript = setupTemplate.replace("__BASE_URL__", baseUrl).replace("__NO_BANNER__", noBanner ? "$true" : "$false");
+    const setupScript = setupTemplate.replace("__BASE_URL__", baseUrl).replace("__NO_BANNER__", noBanner ? "$true" : "$false").replace("__INSTALL_SERVER__", installServer ? "$true" : "$false");
 
     // Build payload.zip fresh (server binary + scripts + nssm)
     const zipPath = path.join(os.tmpdir(), "dinghy-payload.zip");
@@ -1051,7 +1071,7 @@ async function cmdServeSetup(cfg, json = false, noBanner = false) {
     const ip = detectServeIp(cfg);
     if (!ip) throw new Error(`No local interface on the guest's subnet (${cfg.host}/24). Is the VM running with shared networking?`);
 
-    const { server, baseUrl } = startSetupServer(cfg, ip, noBanner);
+    const { server, baseUrl } = startSetupServer(cfg, ip, noBanner, true, null, !isQemu(cfg));
 
     const oneliner = `irm ${baseUrl}/setup.ps1 | iex`;
     if (json) {
@@ -1274,7 +1294,7 @@ async function vmCreate(cfg, args) {
     const productKey = opt("--key", null) ?? VM.genericKey(edition);
     if (productKey) say(`    product key: ${opt("--key", null) ? "yours" : "Microsoft's generic install key (installs unactivated)"}`);
     const unattend = VM.buildUnattendIso(cfg, { user, fullName: opt("--fullname", user), password, setupPort: SETUP_PORT, imageIndex: edition.index, virtioIso: virtio, productKey });
-    const { server } = startSetupServer(cfg, "127.0.0.1", false, false, `http://10.0.2.2:${SETUP_PORT}`);
+    const { server } = startSetupServer(cfg, "127.0.0.1", false, false, `http://10.0.2.2:${SETUP_PORT}`, false);
     try {
         VM.start(cfg, { windows: iso, unattend, virtio }, { ramMB, cpus });
         say("    VM started (headless). Pressing a key for the installer's boot prompt...");
@@ -1805,7 +1825,7 @@ async function cmdExec(cfg, args) {
         const file = `C:\\Windows\\Temp\\dinghy-exec-${crypto.randomBytes(6).toString("hex")}.ps1`;
         if (!G.push(vm, file, Buffer.concat([Buffer.from([0xEF, 0xBB, 0xBF]), Buffer.from(script + "\n", "utf8")]))) throw new Error("Couldn't copy the script into Windows.");
         r = G.exec(vm, ["powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", file], { timeout });
-        G.exec(vm, ["cmd.exe", "/c", `del "${file}"`], { timeout: 15000 });
+        G.exec(vm, ["cmd.exe", "/c", `del ${file}`], { timeout: 15000 });
     } else {
         r = G.exec(vm, rest, { timeout });
     }
@@ -2332,7 +2352,7 @@ async function cmdSetup(cfg, args) {
     stepSay("Installing the WinDinghy guest components (a minute or two)");
     const serveIp = qemu ? "127.0.0.1" : detectServeIp(cfg);
     if (!serveIp) throw new Error(`No local interface on the guest's subnet (${cfg.host}/24).`);
-    const { server, baseUrl } = startSetupServer(cfg, serveIp, noBanner, false, qemu ? `http://10.0.2.2:${SETUP_PORT}` : null);
+    const { server, baseUrl } = startSetupServer(cfg, serveIp, noBanner, false, qemu ? `http://10.0.2.2:${SETUP_PORT}` : null, !qemu);
     try {
         // Async: the guest fetches setup.ps1 from the server above, which this process must keep serving.
         const r = await G.psAsync(vm.name, `irm ${baseUrl}/setup.ps1 | iex`, { env: noBanner ? { WINDINGHY_YES: "YES" } : {}, timeout: 600000 });
@@ -2546,7 +2566,7 @@ G.useBackend(cfg);
 try {
     switch (cmd) {
         case "serve-setup": needAdvanced(cfg, "Manual guest setup (serve-setup)"); await cmdServeSetup(cfg, rest.includes("--json"), rest.includes("--no-banner")); break;
-        case "status":      await findGuest(cfg); await cmdStatus(cfg); break;
+        case "status":      await findGuest(cfg); if (rest.includes("--json")) await cmdStatusJson(cfg, !rest.includes("--no-metrics")); else await cmdStatus(cfg); break;
         case "sync":        await findGuest(cfg); await cmdSync(cfg); break;
         case "discover":    await cmdDiscover(cfg, rest.includes("--quiet")); break;
         case "launch":      await cmdLaunch(cfg, rest.filter(a => a !== "--admin").join(" "), rest.includes("--admin")); break;

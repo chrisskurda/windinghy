@@ -56,7 +56,7 @@ Cores, memory and disk size apply the next time the VM starts. The disk can grow
 
 ## Power
 
-Resources > Power controls the Windows VM's lifecycle. By default Windows starts when WinDinghy opens (after a 30-second delay if WinDinghy opened at login, so logging in stays quick) and is **saved** when WinDinghy quits, so the next start resumes exactly where you were. You can instead shut it down or leave it running, and optionally pause, save or shut it down after some idle minutes. Pause freezes Windows (no CPU, memory kept) and wakes when you open an app.
+Resources > Power controls the Windows VM's lifecycle. By default Windows starts when WinDinghy opens (after a 30-second delay if WinDinghy opened at login, so logging in stays quick) and is **saved** when WinDinghy quits, so the next start resumes exactly where you were. You can instead shut it down or leave it running, and optionally pause, save or shut it down after some idle minutes. Pause freezes Windows (no CPU, memory kept) and wakes when you open an app. **Use snapshots and saved state** can be turned off (`dinghy config vmSnapshots off`) on a Mac short of disk space: Windows is then shut down normally instead of saved, so the next start is a full boot, apps that won't close can lose unsaved work, and there is no rewind. WinDinghy warns before turning it off.
 
 A saved state is about as big as the VM's memory, so it needs that much free space plus a margin (default 2 GB, `vmMinFreeGB`). If there isn't room, WinDinghy tells you and shuts Windows down normally instead. Windows's own sleep/hibernate aren't offered: they're unreliable on this virtual machine.
 

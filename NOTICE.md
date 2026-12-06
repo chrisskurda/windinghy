@@ -12,7 +12,7 @@ WinDinghy is an independent, community, open-source project.
 
 WinDinghy exists because of [WinBoat](https://github.com/TibixDev/winboat) by **TibixDev** and its contributors. WinBoat showed that Windows apps can feel like native desktop apps, and it did the hard part of building a guest agent that lists installed apps, their icons and system metrics.
 
-- **What we use:** WinBoat's guest server (`guest_server/`), rebuilt for Windows ARM64 and shipped in `payload/server/`, plus the service-wrapper approach in `payload/setup.ps1`. The base is WinBoat **v0.9.0** (guest server version string `0.9.0-mac`).
+- **What we use:** WinBoat's app-discovery and icon scripts (`payload/server/scripts/`), which WinDinghy runs inside its own VM through the QEMU guest agent. WinBoat's guest server (`guest_server/`), rebuilt for Windows ARM64 and shipped in `payload/server/`, is installed only for machines WinDinghy does not run itself (UTM, a remote PC; advanced mode), with the service-wrapper approach in `payload/setup.ps1`. The base is WinBoat **v0.9.0** (guest server version string `0.9.0-mac`).
 - **Licence:** WinBoat is MIT licensed, Copyright (c) 2026 TibixDev. The full licence text is in [LICENSE.winboat](LICENSE.winboat) and applies to the parts derived from WinBoat.
 - **What we replaced:** WinBoat's Linux-only parts (Docker backend, X11 FreeRDP client) became a QEMU/Hypervisor.framework VM manager and a patched macOS FreeRDP client.
 

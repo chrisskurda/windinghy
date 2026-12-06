@@ -23,7 +23,7 @@ export function backendKind() { return backend.kind; }
 
 function qga(args, { input, timeout = 60000, cfg = backend.cfg } = {}) {
     const r = spawnSync(process.execPath, [QGA, VM.files(cfg).qga, ...args], {
-        input: typeof input === "string" ? Buffer.from(input) : input, encoding: "buffer", timeout,
+        input: typeof input === "string" ? Buffer.from(input) : input, encoding: "buffer", timeout, maxBuffer: 256 * 1024 * 1024,
     });
     return {
         status: r.status ?? -1,
@@ -153,7 +153,7 @@ export function ps(name, script, { env = {}, timeout = 300000, secret = false } 
             const file = `C:\\Windows\\Temp\\dinghy-${crypto.randomBytes(6).toString("hex")}.ps1`;
             if (!push(name, file, Buffer.concat([Buffer.from([0xEF, 0xBB, 0xBF]), Buffer.from(wrapped + "\n", "utf8")]))) return { status: -1, output: "", timedOut: false, error: "couldn't copy the script to the guest" };
             const r = exec(name, ["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", file], { timeout });
-            exec(name, ["cmd.exe", "/c", `del "${file}"`], { timeout: 15000 });
+            exec(name, ["cmd.exe", "/c", `del ${file}`], { timeout: 15000 });
             return { status: r.status, output: (r.stdout ?? "").trim(), timedOut: r.timedOut };
         }
         const r = exec(name, ["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", "-"], { timeout, input: wrapped + "\n" });
@@ -175,7 +175,7 @@ export function ps(name, script, { env = {}, timeout = 300000, secret = false } 
         if (buf) break;
         spawnSync("sleep", ["1.5"]);
     }
-    if (buf) exec(name, ["cmd.exe", "/c", `del "${out}"`], { timeout: 15000 }); // tidy up
+    if (buf) exec(name, ["cmd.exe", "/c", `del ${out}`], { timeout: 15000 }); // tidy up
     return {
         status: buf ? 0 : -1,
         output: buf ? buf.toString("utf8").replace(/^\uFEFF/, "").trim() : "",
