@@ -105,6 +105,8 @@ try {
         const ifs = await agent.call("guest-network-get-interfaces", {});
         for (const i of ifs) for (const a of i["ip-addresses"] ?? [])
             if (a["ip-address-type"] === "ipv4" && !a["ip-address"].startsWith("127.") && !a["ip-address"].startsWith("169.254.")) console.log(a["ip-address"]);
+    } else if (cmd === "time") {
+        console.log(String(await agent.call("guest-get-time", {})));   // nanoseconds since 1970
     } else if (cmd === "shutdown") {
         // The guest powers off without answering, so don't wait for a reply.
         agent.s.write(JSON.stringify({ execute: "guest-shutdown", arguments: { mode: "powerdown" } }) + "\n");

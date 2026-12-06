@@ -21,8 +21,8 @@ export function useBackend(cfg) {
 }
 export function backendKind() { return backend.kind; }
 
-function qga(args, { input, timeout = 60000 } = {}) {
-    const r = spawnSync(process.execPath, [QGA, VM.files(backend.cfg).qga, ...args], {
+function qga(args, { input, timeout = 60000, cfg = backend.cfg } = {}) {
+    const r = spawnSync(process.execPath, [QGA, VM.files(cfg).qga, ...args], {
         input: typeof input === "string" ? Buffer.from(input) : input, encoding: "buffer", timeout,
     });
     return {
@@ -78,9 +78,20 @@ export function stopVm(name) {
 }
 
 // True once the guest agent answers (UTM Guest Tools installed and running).
+// Whether the managed VM's QEMU guest agent answers, whichever backend is active (used while the VM is
+// still being created, before the config switches to it).
+export function qemuAgentUp(cfg) { return qga(["ping"], { timeout: 12000, cfg }).status === 0; }
+
 export function agentUp(name) {
     if (backend.kind === "qemu") return qga(["ping"], { timeout: 12000 }).status === 0;
     return utm(["ip-address", name], { timeout: 15000 }).status === 0;
+}
+
+// The guest clock in milliseconds since 1970 (QEMU guest agent only), or null.
+export function guestTimeMs(name) {
+    if (backend.kind !== "qemu") return null;
+    const r = qga(["time"], { timeout: 12000 });
+    return r.status === 0 ? Number(BigInt(r.stdout.toString("utf8").trim()) / 1000000n) : null;
 }
 
 export function guestIps(name) {

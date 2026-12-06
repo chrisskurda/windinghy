@@ -27,6 +27,7 @@ import { execFileSync, spawnSync, spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import crypto from "node:crypto";
 import * as G from "./guest.mjs";
+import * as GA from "./guest-agent.mjs";
 import * as VM from "./vm.mjs";
 // Shared plumbing (also used by robodinghy). Relative imports: in the app bundle these sit in
 // Contents/Resources/common/ next to this file, as in the checkout.
@@ -200,16 +201,6 @@ const REMOTE_WARNING = "This host isn't on this Mac. The guest API is plain HTTP
 
 // ---------- guest API ----------
 
-function apiBase(cfg) {
-    return `http://${cfg.host}:${cfg.apiPort}`;
-}
-
-async function api(cfg, route, opts = {}) {
-    const res = await fetch(`${apiBase(cfg)}${route}`, { signal: AbortSignal.timeout(15000), ...opts });
-    if (!res.ok) throw new Error(`${route} -> HTTP ${res.status}`);
-    return res;
-}
-
 // ---------- .rdp generation ----------
 
 const RDP_COMMON = [
@@ -306,12 +297,12 @@ function writeAppBundle(cfg, dirName, displayName, rdpContent, iconBase64, tmpDi
 // ---------- commands ----------
 
 async function cmdStatus(cfg) {
-    process.stdout.write(`Guest API ${apiBase(cfg)} ... `);
+    process.stdout.write(`Guest ${GA.usesGuestAgent() ? "agent" : `API http://${cfg.host}:${cfg.apiPort}`} ... `);
     try {
-        const health = await (await api(cfg, "/health")).json();
-        const version = await (await api(cfg, "/version")).json();
-        const metrics = await (await api(cfg, "/metrics")).json();
-        console.log(`ok (guest server v${version.version})`);
+        await GA.health(cfg);
+        const version = await GA.version(cfg);
+        const metrics = await GA.metrics(cfg);
+        console.log(`ok (guest ${GA.usesGuestAgent() ? "agent" : `server v${version.version}`})`);
         console.log(`  CPU ${metrics.cpu.usage.toFixed(0)}%  RAM ${metrics.ram.used}/${metrics.ram.total} MB  Disk ${(metrics.disk.used / 1024).toFixed(0)}/${(metrics.disk.total / 1024).toFixed(0)} GB`);
     } catch (e) {
         console.log(`UNREACHABLE (${e.message})`);
@@ -322,8 +313,8 @@ async function cmdStatus(cfg) {
 
 async function cmdSync(cfg) {
     await ensureAppManagement(cfg);
-    console.log(`Fetching app list from ${apiBase(cfg)}/apps ...`);
-    const apps = await (await api(cfg, "/apps")).json();
+    console.log(GA.usesGuestAgent() ? "Fetching app list from the guest agent ..." : `Fetching app list from http://${cfg.host}:${cfg.apiPort}/apps ...`);
+    const apps = await GA.apps(cfg);
     console.log(`Guest reports ${apps.length} apps`);
 
     fs.mkdirSync(cfg.appsDir, { recursive: true });
@@ -377,10 +368,7 @@ function notify(msg) {
 }
 
 async function guestAlive(cfg, timeoutMs = 2500) {
-    try {
-        const res = await fetch(`${apiBase(cfg)}/health`, { signal: AbortSignal.timeout(timeoutMs) });
-        return res.ok;
-    } catch { return false; }
+    try { await GA.health(cfg); return true; } catch { return false; }
 }
 
 // Scan vmnet bridge subnets (bridge100/101/...) for the guest API port.
@@ -568,10 +556,7 @@ async function ensureGuest(cfg, interactive) {
 // Guest clock drift after VM pauses breaks CredSSP with opaque security
 // errors (0x1807). Returns skew in seconds, or 0 if it can't be measured.
 async function guestClockSkew(cfg) {
-    try {
-        const res = await fetch(`${apiBase(cfg)}/health`, { signal: AbortSignal.timeout(3000) });
-        return Math.abs(Date.now() - new Date(res.headers.get("date")).getTime()) / 1000;
-    } catch { return 0; }
+    return (await GA.clockSkewSeconds(cfg)) ?? 0;
 }
 
 // ---------- native client (patched FreeRDP sdl-freerdp) ----------
@@ -932,7 +917,7 @@ async function cmdDoctor(cfg) {
     const cfgExists = fs.existsSync(CONFIG_PATH);
     add(cfgExists, "dinghy config present", "Run: dinghy setup");
     const alive = await guestAlive(cfg, 3000);
-    add(alive, `guest agent at ${cfg.host}:${cfg.apiPort}`,
+    add(alive, GA.usesGuestAgent() ? "guest agent" : `guest server at ${cfg.host}:${cfg.apiPort}`,
         "VM off or guest components not installed. Run: dinghy setup (it starts the VM and installs everything), or dinghy fix if it was working before.");
     const rdp = await portOpen(cfg.host, cfg.rdpPort);
     add(rdp, `RDP at ${cfg.host}:${cfg.rdpPort}`,
@@ -940,9 +925,8 @@ async function cmdDoctor(cfg) {
     if (alive) {
         // Clock skew breaks CredSSP with opaque security errors (0x1807)
         try {
-            const res = await fetch(`${apiBase(cfg)}/health`, { signal: AbortSignal.timeout(3000) });
-            const guestTime = new Date(res.headers.get("date")).getTime();
-            const skew = Math.abs(Date.now() - guestTime) / 1000;
+            const skew = await GA.clockSkewSeconds(cfg);
+            if (skew == null) throw new Error("no guest time");
             add(skew < 120, `guest clock skew ${Math.round(skew)}s`,
                 "Guest clock has drifted (a sleeping Mac pauses the VM; domain policy can block time sync). Run: dinghy fix clock");
         } catch {}
@@ -1180,7 +1164,7 @@ async function ensureVirtioIso() {
 }
 
 async function guestApiUp(cfg) {
-    try { return (await fetch(`http://127.0.0.1:${VM.API_PORT}/health`, { signal: AbortSignal.timeout(2500) })).ok; } catch { return false; }
+    return G.qemuAgentUp(cfg);
 }
 
 
