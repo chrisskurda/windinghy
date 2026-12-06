@@ -261,7 +261,7 @@ struct ResourcesView: View {
                     let c = store.cfg
                     KV("Virtual machine name", c.vmName)
                     KV("Remote display port", "\(c.host):\(c.rdpPort)")
-                    KV("Guest API port", "\(c.host):\(c.apiPort)")
+                    if c.vmBackend != "qemu" { KV("Guest API port", "\(c.host):\(c.apiPort)") }   // the managed VM has none: it uses the QEMU guest agent
                     KV("Display scaling", ConfigFile.string("scale", "Auto"))
                     KV("Hide app launch filter", ConfigFile.string("filter", "on") == "off" ? "Off" : "On")
                 }

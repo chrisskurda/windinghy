@@ -184,6 +184,7 @@ Found 2026-11-28 by reading the code; items marked *(by reading)* were not repro
 | 2026-12-04 | The boat theme may be dropped along with WinBoat | owner: "we'll have to figure out dropping the boat theming with the replacement of winboat, but that's a later concern" | tentative |
 | 2026-12-05 | Merge `fix/menu-search-focus` into `main` | owner tried both it and the Right Shift fix: "the right shift fix works, the search fix works. I'd say merge them" | decided |
 | 2026-12-05 | The managed VM no longer gets WinBoat's guest server; metrics keep today's numbers through PowerShell every 30 seconds; the 7148 port forward stays for now (changing it would alter the QEMU command line and invalidate saved states) | owner: "continue with the plan"; agent's recommendation (a) on metrics was not countermanded. Agent-decided, unreviewed: keeping the port forward | decided |
+| 2026-12-05 | Windows clock: set through the QEMU agent, corrected on every menu-bar poll when over 5 seconds off, and retried for a minute after a wake | owner: the drift warning was too aggressive and a manual sync worked; root cause measured (see Lessons) | decided |
 | 2026-12-05 | Snapshots and saved state can be turned off (`vmSnapshots`), with a risk warning and a normal shutdown instead | owner: "need an option to disable snapshots, possibly replace with graceful shutdown on close, warn of risks to user, but some platforms such as 128gb neo or air edu models don't have the space". RoboDinghy has the same power settings; not done yet | decided |
 | 2026-12-04 | This layer is published as written in the public repository, without the private home-remote name or home-directory paths | open decision 8c, answered for this repository | decided |
 
@@ -195,6 +196,7 @@ Found 2026-11-28 by reading the code; items marked *(by reading)* were not repro
 * **QEMU must not be started daemonized** if its state will be saved; saving from the forked process crashed it.
 * **Setup must wait for the first-logon script** before restarting the guest, or the built-in Administrator stays signed in.
 * **A spike result that depended on debug flags was wrong.** Reproduce from defaults before recording it.
+* **A paused or sleeping VM leaves Windows' clock exactly as stale as the pause was; it never catches up.** Measured 2026-12-05: 60 s paused, 60.2 s behind for 15 s after resume; the agent answered within 70 ms. Set it from the Mac through the agent (`guest-set-time`, 84 ms) after every resume, and keep checking; one attempt a few seconds after a wake missed an agent that was slow to answer.
 * **macOS shows a stale icon after a rebuild at the same path** unless the app is re-registered; the build script does this.
 * Windows reports a QEMU NVMe serial padded and with the namespace appended (`windinghydata       _00000001.`): compare its first word exactly, never a prefix (the system disk is `windinghy`). Found by probing `Get-Disk` before trusting the match (2026-12-04).
 * A backslash in PowerShell or regex text inside a JavaScript template literal disappears (`\s` becomes `s`): avoid backslashes in generated PowerShell, or double them (2026-12-04).

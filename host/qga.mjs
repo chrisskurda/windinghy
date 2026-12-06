@@ -107,6 +107,9 @@ try {
             if (a["ip-address-type"] === "ipv4" && !a["ip-address"].startsWith("127.") && !a["ip-address"].startsWith("169.254.")) console.log(a["ip-address"]);
     } else if (cmd === "time") {
         console.log(String(await agent.call("guest-get-time", {})));   // nanoseconds since 1970
+    } else if (cmd === "settime") {
+        // Sets the guest clock straight from the argument (milliseconds since 1970): no PowerShell round trip.
+        await agent.call("guest-set-time", { time: Number(BigInt(args[0]) * 1000000n) });
     } else if (cmd === "shutdown") {
         // The guest powers off without answering, so don't wait for a reply.
         agent.s.write(JSON.stringify({ execute: "guest-shutdown", arguments: { mode: "powerdown" } }) + "\n");

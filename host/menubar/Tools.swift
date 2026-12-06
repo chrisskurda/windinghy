@@ -591,7 +591,7 @@ struct AboutSection: View {
         Section("Credits & notices") {
             Text("WinDinghy is an independent open-source project. It is not affiliated with, endorsed by, or sponsored by Microsoft or by the WinBoat project. Windows is a trademark of Microsoft Corporation. You need your own Windows licence.")
                 .font(.system(size: 12))
-            Text("Thank you to TibixDev and the WinBoat contributors: WinDinghy's guest agent is WinBoat's (MIT licence), and WinBoat's idea of Windows apps as native apps is what this project builds on. Thanks also to the FreeRDP and QEMU projects, and the Fedora virtio-win drivers.")
+            Text("Thank you to TibixDev and the WinBoat contributors: WinDinghy's app discovery and icon extraction in Windows come from WinBoat's guest scripts (MIT licence), and WinBoat's idea of Windows apps as native apps is what this project builds on. Thanks also to the FreeRDP and QEMU projects, and the Fedora virtio-win drivers.")
                 .font(.system(size: 12)).foregroundStyle(.secondary)
             HStack {
                 Link("WinBoat", destination: URL(string: "https://github.com/TibixDev/winboat")!)

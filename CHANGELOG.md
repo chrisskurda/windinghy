@@ -19,6 +19,8 @@ bumps may include breaking changes).
 - `dinghy exec [--timeout s] [--json] [--ps] -- <program> [args]`: run a program in the managed VM as SYSTEM through the guest agent and pass on its output and exit code (124 past the timeout, 125 when the agent couldn't run it). For build scripts on the Mac.
 
 ### Fixed
+- Windows clock drift: the clock is now set through the QEMU guest agent (about 0.1 s, no PowerShell), the menu-bar app corrects any drift over 5 seconds on every poll, and the check after a Mac wake retries for a minute instead of trying once (an agent that was slow to answer meant the clock was never set). Windows' clock stays exactly as stale as the pause or sleep was until it is set, so this replaces waiting for it to resync.
+- The menu-bar app and window no longer mention a guest server or port 7148 for the managed VM: the window's health row reads "QEMU", the Advanced list drops "Guest API port", the About rows and credits say the WinBoat scripts, and `dinghy fix server` says what to do when the agent doesn't answer. The window checks health every 3 seconds and reads metrics every 15.
 - `dinghy` for the managed VM no longer needs a server inside Windows: health, metrics, the app list and the clock check go through the QEMU guest agent. New VMs don't get WinBoat's guest server, its service, or the port 7148 firewall rule; re-running setup on an existing VM removes them. UTM and remote machines (advanced mode) still use it.
 - Files pulled from the guest through the agent were cut at 64 KB (the helper exited before its output was written), and anything over 1 MB failed.
 - Temporary scripts in the guest's `C:\Windows\Temp` were never deleted (a quoted `del` failed silently).

@@ -453,6 +453,9 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSSearchFiel
             self.online = st?["guest"] as? Bool == true
             self.updateBadge()
             self.checkIdle()
+            // Windows' clock falls behind whenever the VM is paused or the Mac sleeps. Correct it here, every poll,
+            // so it never drifts far enough to break the connection (a few seconds is already worth fixing).
+            if self.online, !self.vmPaused, let skew = (st?["skewSec"] as? NSNumber)?.doubleValue, skew > 5 { self.fixClockAfterWake() }
             if self.online {
                 let cpu = (st?["cpu"] as? NSNumber)?.doubleValue ?? 0
                 let used = ((st?["ramUsed"] as? NSNumber)?.doubleValue ?? 0) / 1024
@@ -489,9 +492,13 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSSearchFiel
         }
     }
 
+    private var clockFixRunning = false   // one fixer at a time: it retries for up to a minute
+
     func fixClockAfterWake() {
-        guard let node = findNode(), let dinghy = findDinghy() else { return }
-        DispatchQueue.global().async {
+        guard !clockFixRunning, let node = findNode(), let dinghy = findDinghy() else { return }
+        clockFixRunning = true
+        DispatchQueue.global().async { [weak self] in
+            defer { DispatchQueue.main.async { self?.clockFixRunning = false } }
             let p = Process()
             p.executableURL = URL(fileURLWithPath: node)
             p.arguments = [dinghy, "fix", "clock", "--quiet"]

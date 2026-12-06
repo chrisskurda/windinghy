@@ -157,6 +157,9 @@ final class AppStore: ObservableObject {
     static let debugSetup = CommandLine.arguments.contains { $0.hasPrefix("--setup=") }
     private var timer: Timer?
     private var tick = 0
+    private var healthBusy = false          // a status call is still running: don't start another
+    private var lastMetrics = (0.0, 0.0, 0.0, 0.0, 0.0)   // cpu %, RAM used and total MB, disk used and total GB
+    private var withMetricsNow: Bool { tick % 5 == 1 || lastMetrics.2 == 0 }
     let hostCores = ProcessInfo.processInfo.activeProcessorCount
     let hostRAMGB = Int(ProcessInfo.processInfo.physicalMemory / 1_073_741_824)
 
@@ -217,24 +220,33 @@ final class AppStore: ObservableObject {
         if tick % 3 == 1 { apps = listApps(c) }
         running = runningAppNames(c)
 
+        if healthBusy { return }
+        healthBusy = true
+        let withMetrics = withMetricsNow
         DispatchQueue.global().async { [weak self] in
             guard let self else { return }
-            let health = self.fetch(c, "/health")
-            let online = (health?["status"] as? String) == "ok"
-            var cpu = 0.0, ru = 0.0, rt = 0.0, du = 0.0, dt = 0.0
-            if online, let m = self.fetch(c, "/metrics") {
-                cpu = ((m["cpu"] as? [String: Any])?["usage"] as? Double) ?? 0
-                let ram = m["ram"] as? [String: Any]
-                ru = Double(ram?["used"] as? Int ?? 0)
-                rt = Double(ram?["total"] as? Int ?? 0)
-                let disk = m["disk"] as? [String: Any]
-                // The guest API reports megabytes for both RAM and disk (`dinghy status` divides disk by 1024).
-                du = ((disk?["used"] as? Double) ?? Double(disk?["used"] as? Int ?? 0)) / 1024
-                dt = ((disk?["total"] as? Double) ?? Double(disk?["total"] as? Int ?? 0)) / 1024
+            defer { DispatchQueue.main.async { self.healthBusy = false } }
+            // One CLI call answers health (every tick) and metrics (every fifth tick: reading them runs a
+            // script in Windows). The managed VM has no HTTP server to ask.
+            var st: [String: Any]?
+            let sem = DispatchSemaphore(value: 0)
+            dinghyCLI.capture(["status", "--json"] + (withMetrics ? [] : ["--no-metrics"])) { _, text in
+                st = lastJSON(text) as? [String: Any]
+                sem.signal()
+            }
+            _ = sem.wait(timeout: .now() + 25)
+            let online = st?["guest"] as? Bool == true
+            var (cpu, ru, rt, du, dt) = self.lastMetrics
+            if !online { (cpu, ru, rt, du, dt) = (0, 0, 0, 0, 0) }
+            else if withMetrics, let st, st["ramTotal"] != nil {
+                func num(_ k: String) -> Double { (st[k] as? NSNumber)?.doubleValue ?? 0 }
+                // Sizes arrive in megabytes; the window shows disk in gigabytes.
+                (cpu, ru, rt, du, dt) = (num("cpu"), num("ramUsed"), num("ramTotal"), num("diskUsed") / 1024, num("diskTotal") / 1024)
+                self.lastMetrics = (cpu, ru, rt, du, dt)
             }
             let rdp = tcpOpen(host: c.host, port: c.rdpPort, timeoutSec: 1)
             let rows = [
-                HealthRow(title: "Guest agent", detail: ":\(c.apiPort)", ok: online),
+                HealthRow(title: "Guest agent", detail: managed ? "QEMU" : ":\(c.apiPort)", ok: online),
                 HealthRow(title: "Remote display (RDP)", detail: ":\(c.rdpPort)", ok: rdp),
                 HealthRow(title: "RDP client installed", detail: Self.rdpClientDetail(), ok: Self.rdpClientDetail() != "missing"),
                 HealthRow(title: "Network", detail: managed ? "Private · 127.0.0.1" : "Shared · \(c.host)", ok: online),
@@ -247,20 +259,6 @@ final class AppStore: ObservableObject {
                 self.health = rows
             }
         }
-    }
-
-    private func fetch(_ c: WBConfig, _ route: String) -> [String: Any]? {
-        guard let url = URL(string: "http://\(c.host):\(c.apiPort)\(route)") else { return nil }
-        var req = URLRequest(url: url)
-        req.timeoutInterval = 2
-        let sem = DispatchSemaphore(value: 0)
-        var out: [String: Any]?
-        URLSession.shared.dataTask(with: req) { data, _, _ in
-            if let data, let j = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] { out = j }
-            sem.signal()
-        }.resume()
-        _ = sem.wait(timeout: .now() + 3)
-        return out
     }
 
     static func rdpClientDetail() -> String {

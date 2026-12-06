@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 // dinghy — WinDinghy host CLI
-// Talks to the WinBoat Guest Server inside a Windows VM (UTM or anything
-// reachable over IP) and turns Windows apps into native-feeling macOS
-// launchers that open as RemoteApp windows via Microsoft's "Windows App".
+// Talks to the guest inside a Windows VM (the QEMU guest agent for the managed VM; WinBoat's
+// Guest Server for UTM or any machine reachable over IP) and turns Windows apps into
+// native-feeling macOS launchers that open as RemoteApp windows.
 //
 // Commands:
 //   dinghy vm <create|start|stop|status|snapshot|snapshots|rewind|snapshot-delete|screenshot|use|destroy>  the VM WinDinghy manages itself (QEMU, no UTM)
@@ -1210,14 +1210,14 @@ function cmdAbout(cfg, json) {
     const fr = nb ? (r(nb, ["--version"]).match(/version (\S+)/) ?? [])[1] ?? "unknown" : "not built";
     const rows = [
         { name: "WinDinghy", have: VERSION, tested: c.windinghy ?? "", ok: VERSION === c.windinghy },
-        { name: "WinBoat guest agent (base)", have: c.winboat?.guestServer ?? "", tested: c.winboat?.base ?? "", ok: true, extra: `upstream latest seen ${c.winboat?.latestUpstreamSeen}` },
+        { name: "WinBoat guest scripts (base)", have: c.winboat?.guestServer ?? "", tested: c.winboat?.base ?? "", ok: true, extra: `upstream latest seen ${c.winboat?.latestUpstreamSeen}` },
         { name: "FreeRDP client", have: fr, tested: c.freerdp?.version ?? "", ok: fr === c.freerdp?.version },
         { name: "QEMU", have: q, tested: c.qemu?.tested ?? "", ok: q === c.qemu?.tested },
         { name: "Windows (recommended)", have: "", tested: c.windows?.recommended ?? "", ok: true },
     ];
     printAbout(rows, {
         json,
-        header: `WinDinghy ${VERSION}, built on WinBoat's guest agent ${c.winboat?.base ?? "?"}`,
+        header: `WinDinghy ${VERSION}, built on WinBoat's app-discovery scripts ${c.winboat?.base ?? "?"}`,
         footer: "\nNot affiliated with Microsoft or WinBoat. See NOTICE.md for credits and trademarks.",
     });
 }
@@ -1309,7 +1309,7 @@ async function vmCreate(cfg, args) {
             await new Promise(r => setTimeout(r, 15000));
             const mins = Math.round((Date.now() - started) / 60000);
             progress(20 + Math.min(60, ((Date.now() - started) / 60000) * 9), "Installing Windows…");
-            if (await guestApiUp(cfg)) { say(`    guest server is up after ${mins} min`); break; }
+            if (await guestApiUp(cfg)) { say(`    guest agent is up after ${mins} min`); break; }
             if (!VM.isRunning(cfg)) throw new Error(`The VM stopped during installation. Log: ${VM.files(cfg).log}`);
             if (Date.now() - lastShot > 120000) { VM.screenshot(cfg); lastShot = Date.now(); say(`    ...${mins} min (progress screenshot: dinghy vm screenshot)`); }
             if (mins > 150) throw new Error("Installation is taking far too long. Check: dinghy vm screenshot");
@@ -1561,7 +1561,7 @@ async function vmAutoStart(cfg, atLogin) {
     if (!t.ok) throw new Error(t.installed ? "Can't auto-start Windows: QEMU is installed but won't run. Try: brew reinstall qemu" : "Can't auto-start Windows: QEMU isn't installed. Run: brew install qemu");
     say(VM.hasState(cfg) ? "Restoring Windows from its saved state..." : "Starting Windows...");
     VM.start(cfg);
-    if (!await waitFor(() => guestApiUp(cfg), 300, 4000)) throw new Error("Windows started but the guest server didn't answer in 5 minutes.");
+    if (!await waitFor(() => guestApiUp(cfg), 300, 4000)) throw new Error("Windows started but the guest agent didn't answer in 5 minutes.");
     say("Online.");
     await syncClockAfterResume(cfg);
     usbReattach(cfg);
@@ -1851,7 +1851,7 @@ async function cmdVm(cfg, args) {
             if (!VM.exists(cfg)) throw new Error("No WinDinghy VM yet. Create it with: dinghy vm create");
             VM.start(cfg);
             say("Starting...");
-            if (!await waitFor(() => guestApiUp(cfg), 300, 4000)) throw new Error("The VM started but the guest server didn't answer in 5 minutes.");
+            if (!await waitFor(() => guestApiUp(cfg), 300, 4000)) throw new Error("The VM started but the guest agent didn't answer in 5 minutes.");
             await extendWindowsPartition(cfg);
             say("Online.");
             await syncClockAfterResume(cfg);
@@ -2357,7 +2357,7 @@ async function cmdSetup(cfg, args) {
         // Async: the guest fetches setup.ps1 from the server above, which this process must keep serving.
         const r = await G.psAsync(vm.name, `irm ${baseUrl}/setup.ps1 | iex`, { env: noBanner ? { WINDINGHY_YES: "YES" } : {}, timeout: 600000 });
         if (r.output) say(r.output.split("\n").map(l => "    " + l).join("\n"));
-        if (!await waitFor(() => guestAlive(cfg, 2500), 90)) throw new Error("The guest server didn't come up. Run: dinghy fix");
+        if (!await waitFor(() => guestAlive(cfg, 2500), 90)) throw new Error(`The guest ${GA.usesGuestAgent() ? "agent" : "server"} didn't come up. Run: dinghy fix`);
     } finally {
         server.close();
     }
@@ -2401,7 +2401,12 @@ function consoleSessionId(cfg, vm) {
 // The domain's Group Policy often forces W32Time to an internal NTP server and a slow poll,
 // and a sleeping Mac pauses the VM, so the guest clock falls behind. The Mac's clock is the
 // reliable one: push it into the guest through the agent.
+// Skew in seconds above which the clock is set again. Setting it through the QEMU agent costs about a
+// tenth of a second, so this is small: drift never builds up to what breaks CredSSP (0x1807).
+const CLOCK_FIX_ABOVE_SEC = 5;
+
 function setGuestClock(vmName) {
+    if (G.setGuestTimeNow(vmName)) return true;   // QEMU agent: direct, no PowerShell (2026-12-05: 84 ms)
     const iso = new Date(Date.now() + 1000).toISOString(); // + ~1s for the exec round trip
     const r = G.ps(vmName, `$t=[DateTimeOffset]::Parse('${iso}'); Set-Date -Date $t.LocalDateTime | Out-Null; 'clock set'`, { timeout: 60000 });
     return /clock set/.test(r.output);
@@ -2409,16 +2414,18 @@ function setGuestClock(vmName) {
 
 // Saving or pausing the VM freezes Windows' clock, so after a restore/resume it is simply stale.
 // That's expected, not a fault: set it from the Mac and only complain if that doesn't work.
-async function syncClockAfterResume(cfg) {
+// Retries for up to a minute: after a Mac wake or a resume the agent can take several seconds to answer.
+async function syncClockAfterResume(cfg, { complain = true, forMs = 60_000 } = {}) {
     if (!isQemu(cfg)) return true;
-    const end = Date.now() + 60_000;
+    const end = Date.now() + forMs;
     let skew = 0;
     while (Date.now() < end) {
         skew = await guestClockSkew(cfg);
-        if (skew <= 60) return true;
-        try { if (G.agentUp(cfg.vmName) && setGuestClock(cfg.vmName) && await guestClockSkew(cfg) <= 60) return true; } catch {}
+        if (G.agentUp(cfg.vmName) && skew <= CLOCK_FIX_ABOVE_SEC) return true;
+        try { if (G.agentUp(cfg.vmName) && setGuestClock(cfg.vmName) && await guestClockSkew(cfg) <= CLOCK_FIX_ABOVE_SEC) return true; } catch {}
         await new Promise(r => setTimeout(r, 4000));
     }
+    if (!complain) return false;
     const msg = `Couldn't sync the Windows clock (still off by ${Math.round(skew)}s). The connection may fail with a security error (0x1807). Run "dinghy fix clock" or restart the VM.`;
     say(`WARN: ${msg}`);
     notify(msg);
@@ -2427,10 +2434,11 @@ async function syncClockAfterResume(cfg) {
 
 // Used at launch: returns true if the clock is (or was just made) right.
 async function ensureGuestClock(cfg) {
+    const limit = isQemu(cfg) ? CLOCK_FIX_ABOVE_SEC : 60;
     let skew = await guestClockSkew(cfg);
-    if (skew <= 60) return true;
+    if (skew <= limit) return true;
     if (G.utmInstalled() && cfg.vmName && G.agentUp(cfg.vmName)) {
-        if (setGuestClock(cfg.vmName)) return (await guestClockSkew(cfg)) <= 60;
+        if (setGuestClock(cfg.vmName)) return (await guestClockSkew(cfg)) <= limit;
     }
     return false;
 }
@@ -2438,6 +2446,11 @@ async function ensureGuestClock(cfg) {
 async function cmdFix(cfg, args) {
     if (args.includes("--quiet")) {
         // For background callers (e.g. after the Mac wakes): fix the clock only, no dialogs, no output.
+        if (isQemu(cfg)) {
+            // The agent can take a while to answer after a wake: keep trying for a minute, silently.
+            if (VM.isRunning(cfg) && !VM.isPaused(cfg)) await syncClockAfterResume(cfg, { complain: false });
+            return;
+        }
         if (G.utmInstalled() && cfg.vmName && G.vmStatus(cfg.vmName) === "started" && G.agentUp(cfg.vmName)
             && await findGuest(cfg) && await guestClockSkew(cfg) > 30) setGuestClock(cfg.vmName);
         return;
@@ -2456,11 +2469,16 @@ async function cmdFix(cfg, args) {
 
     if (all || which === "server") {
         if (!await guestAlive(cfg, 2500)) {
-            stepSay("Guest server isn't answering: restarting it");
-            const r = G.ps(vm, `Restart-Service WinBoatGuestServer -ErrorAction Stop; 'restarted'`);
-            say(`    ${/restarted/.test(r.output) ? "restarted" : "couldn't restart: " + r.output}`);
+            if (GA.usesGuestAgent()) {
+                // The agent is what answers fix commands, so it can't restart itself from here.
+                stepSay("The guest agent isn't answering. Restart the VM: dinghy vm stop, then dinghy vm start");
+            } else {
+                stepSay("Guest server isn't answering: restarting it");
+                const r = G.ps(vm, `Restart-Service WinBoatGuestServer -ErrorAction Stop; 'restarted'`);
+                say(`    ${/restarted/.test(r.output) ? "restarted" : "couldn't restart: " + r.output}`);
+            }
             fixed++;
-        } else if (!all) say("Guest server is fine.");
+        } else if (!all) say(GA.usesGuestAgent() ? "Guest agent is fine." : "Guest server is fine.");
     }
     if (all || which === "clock") {
         const skew = await guestClockSkew(cfg);

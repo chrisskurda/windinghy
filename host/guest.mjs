@@ -94,6 +94,12 @@ export function guestTimeMs(name) {
     return r.status === 0 ? Number(BigInt(r.stdout.toString("utf8").trim()) / 1000000n) : null;
 }
 
+// Sets the guest clock to the Mac's current time through the QEMU agent (no PowerShell). Returns true on success.
+export function setGuestTimeNow(name) {
+    if (backend.kind !== "qemu") return false;
+    return qga(["settime", String(Date.now())], { timeout: 12000 }).status === 0;
+}
+
 export function guestIps(name) {
     if (backend.kind === "qemu") {
         const r = qga(["ips"], { timeout: 15000 });
