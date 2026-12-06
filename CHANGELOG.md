@@ -9,6 +9,7 @@ bumps may include breaking changes).
 ## [Unreleased]
 
 ### Added
+- Option to turn snapshots and saved state off (`dinghy config vmSnapshots off`, or Resources > Power > "Use snapshots and saved state"), for Macs short on disk space. Windows is then shut down normally when WinDinghy quits or sits idle; taking snapshots is refused; the menu-bar app and `dinghy` explain the risks (slower start, lost unsaved work if an app won't close, forced stop after 90 seconds, no rewind) and the app asks before turning it off. Existing snapshots stay until deleted.
 - Setup (both apps): choose where the VM lives (`--location <folder>` / Customize → Location), with free-space and external-drive warnings; a disk-space check runs before anything is downloaded.
 - RoboDinghy: install a custom system image (`--image-dir <folder>` for an unzipped emulator build such as LineageOS, or `--image <sdk id>`), behind an explicit "unsupported" confirmation in Customize.
 - Moving the VM (and its snapshots) from Storage & Backup now confirms first, shows free space, and warns about external drives; `vm move` refuses a drive that isn't connected instead of creating the folder on the Mac's disk.

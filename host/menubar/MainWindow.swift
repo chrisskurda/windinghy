@@ -278,6 +278,7 @@ struct PowerSection: View {
     @StateObject private var autoStartBox = Box(true)
     @StateObject private var delayBox = Box(30)
     @StateObject private var onQuitBox = Box("save")
+    @StateObject private var snapshotsOnBox = Box(true)
     @StateObject private var idleActionBox = Box("off")
     @StateObject private var idleMinutesBox = Box(15)
     @StateObject private var minFreeBox = Box(2)
@@ -287,7 +288,7 @@ struct PowerSection: View {
     private var ramGB: Int { ConfigFile.int("vmRamGB", 6) }
     private var needGB: Int { ramGB + minFreeBox.value }
     private var spaceShort: Bool { (freeGBBox.value ?? 9999) < Double(needGB) }
-    private var savesState: Bool { onQuitBox.value == "save" || idleActionBox.value == "save" }
+    private var savesState: Bool { snapshotsOnBox.value && onQuitBox.value == "save" || idleActionBox.value == "save" }
 
     var body: some View {
         Section {
@@ -305,15 +306,19 @@ struct PowerSection: View {
             } else if autoStartBox.value && delayBox.value > 0 {
                 note("The delayBox.value applies when WinDinghy opens at login, so logging in stays quick. Opening it yourself starts Windows right away.", warn: false)
             }
+            Toggle("Use snapshots and saved state", isOn: Binding(get: { snapshotsOnBox.value }, set: { setSnapshots($0) }))
+            if !snapshotsOnBox.value {
+                note("Snapshots are off. Windows is shut down normally when WinDinghy quits or sits idle, so the next start takes about a minute. Apps that won't close can lose unsaved work, and you can't rewind to an earlier state. Turn this on if the disk has room (a saved state needs about as much space as Windows's memory).", warn: true)
+            }
             Picker("When WinDinghy quits", selection: Binding(get: { onQuitBox.value }, set: { onQuitBox.value = $0; ConfigFile.set("vmOnQuit", $0) })) {
-                Text("Save Windows and stop it").tag("save")
+                if snapshotsOnBox.value { Text("Save Windows and stop it").tag("save") }
                 Text("Shut Windows down").tag("shutdown")
                 Text("Leave Windows running").tag("keep")
             }
             Picker("When no Windows apps are open", selection: Binding(get: { idleActionBox.value }, set: { idleActionBox.value = $0; ConfigFile.set("vmIdleAction", $0) })) {
                 Text("Do nothing").tag("off")
                 Text("Pause Windows (saves power, wakes instantly)").tag("pause")
-                Text("Save Windows and stop it").tag("save")
+                if snapshotsOnBox.value { Text("Save Windows and stop it").tag("save") }
                 Text("Shut Windows down").tag("shutdown")
             }
             if idleActionBox.value != "off" {
@@ -341,7 +346,32 @@ struct PowerSection: View {
         .onAppear(perform: load)
     }
 
+    // Turning snapshots off asks first and spells out the risks; "save" choices become a normal shutdown.
+    private func setSnapshots(_ on: Bool) {
+        if on { snapshotsOnBox.value = true; ConfigFile.set("vmSnapshots", "on"); return }
+        let alert = NSAlert()
+        alert.messageText = "Turn off snapshots and saved state?"
+        alert.informativeText = """
+        Windows will be shut down normally when WinDinghy quits or Windows sits idle, instead of being saved.
+
+        • The next start is a full boot (about a minute), not an instant resume.
+        • An app that won't close can lose unsaved work. If Windows hasn't shut down after 90 seconds it is stopped forcibly, which can damage files in Windows.
+        • You can't rewind to an earlier state.
+
+        Save your work in Windows before quitting. Existing snapshots stay on disk until you delete them in Snapshots.
+        """
+        alert.alertStyle = .warning
+        alert.addButton(withTitle: "Cancel")
+        alert.addButton(withTitle: "Turn Off")
+        guard alert.runModal() == .alertSecondButtonReturn else { return }
+        snapshotsOnBox.value = false
+        ConfigFile.set("vmSnapshots", "off")
+        if onQuitBox.value == "save" { onQuitBox.value = "shutdown"; ConfigFile.set("vmOnQuit", "shutdown") }
+        if idleActionBox.value == "save" { idleActionBox.value = "shutdown"; ConfigFile.set("vmIdleAction", "shutdown") }
+    }
+
     private func load() {
+        snapshotsOnBox.value = ConfigFile.string("vmSnapshots", "on") != "off"
         autoStartBox.value = ConfigFile.bool("vmAutoStart", true)
         delayBox.value = ConfigFile.int("vmStartDelaySec", 30)
         onQuitBox.value = ConfigFile.string("vmOnQuit", "save")
@@ -452,7 +482,10 @@ struct SnapshotsView: View {
                     Text("Rewind Windows to an earlier state. Your Mac files are not affected.").foregroundStyle(.secondary)
                     Spacer()
                     Button("Take Snapshot") { newName.value = ""; naming.value = true }
-                        .buttonStyle(.borderedProminent).disabled(store.snapshotBusy)
+                        .buttonStyle(.borderedProminent).disabled(store.snapshotBusy || ConfigFile.string("vmSnapshots", "on") == "off")
+                }
+                if ConfigFile.string("vmSnapshots", "on") == "off" {
+                    note("Snapshots are off (Resources > Power). You can still rewind to or delete existing ones, which frees their disk space.", warn: true)
                 }
                 if store.snapshotBusy {
                     HStack { ProgressView().controlSize(.small); Text("Working… Windows restarts briefly.").foregroundStyle(.secondary) }

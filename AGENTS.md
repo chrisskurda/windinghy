@@ -179,6 +179,7 @@ Found 2026-11-28 by reading the code; items marked *(by reading)* were not repro
 | 2026-12-04 | macOS guests are out of scope | owner: "I don't think macos vm's fit our model though since the integration is the goal" | decided |
 | 2026-12-04 | The boat theme may be dropped along with WinBoat | owner: "we'll have to figure out dropping the boat theming with the replacement of winboat, but that's a later concern" | tentative |
 | 2026-12-05 | Merge `fix/menu-search-focus` into `main` | owner tried both it and the Right Shift fix: "the right shift fix works, the search fix works. I'd say merge them" | decided |
+| 2026-12-05 | Snapshots and saved state can be turned off (`vmSnapshots`), with a risk warning and a normal shutdown instead | owner: "need an option to disable snapshots, possibly replace with graceful shutdown on close, warn of risks to user, but some platforms such as 128gb neo or air edu models don't have the space". RoboDinghy has the same power settings; not done yet | decided |
 | 2026-12-04 | This layer is published as written in the public repository, without the private home-remote name or home-directory paths | open decision 8c, answered for this repository | decided |
 
 ## Lessons
