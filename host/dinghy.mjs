@@ -85,6 +85,7 @@ const DEFAULTS = {
     vmIdleAction: "off",    // after vmIdleMinutes with no Windows apps open: off | pause (freeze, ~0 CPU) | save | shutdown
     vmIdleMinutes: 15,
     vmMinFreeGB: 2,         // free space to keep on the VM's disk; a saved state needs this plus the VM's RAM size
+    vmSnapshots: "on",      // off: never take snapshots or save the VM's state (saves disk, e.g. on 128 GB Macs); quit and idle then shut Windows down normally
     usbShared: [],          // USB devices ("vvvv:pppp") shared with Windows; re-attached whenever the VM starts and they're plugged in
     vmDataDisk: "",         // a second drive for Windows (dinghy vm disk): a qcow2 image, e.g. on an external SSD; attached when Windows starts and the file is there
     nativeDebug: "off",  // on: log RAIL window/focus traffic to ~/.config/windinghy/logs/<app>.log
@@ -138,7 +139,7 @@ function sanitizeConfig(cfg) {
             "managed VM address reset to 127.0.0.1 and its forwarded ports", () => { cfg.host = "127.0.0.1"; cfg.rdpPort = VM.RDP_PORT; cfg.apiPort = VM.API_PORT; });
         fix(cfg.vmName !== VM.VM_NAME, `managed VM name "${cfg.vmName}" -> ${VM.VM_NAME}`, () => { cfg.vmName = VM.VM_NAME; });
     }
-    oneOf("vmAutoStart", ["on", "off"]); oneOf("vmOnQuit", ["save", "shutdown", "keep"]); oneOf("vmIdleAction", ["off", "pause", "save", "shutdown"]);
+    oneOf("vmAutoStart", ["on", "off"]); oneOf("vmOnQuit", ["save", "shutdown", "keep"]); oneOf("vmIdleAction", ["off", "pause", "save", "shutdown"]); oneOf("vmSnapshots", ["on", "off"]);
     numbers(POWER_NUMBERS);
     fix(cfg.nativeBin && !fs.existsSync(cfg.nativeBin), `nativeBin ${cfg.nativeBin} no longer exists (removed volume or build) -> use the bundled client`, () => { cfg.nativeBin = ""; });
     if (cfg.profiles === undefined) cfg.profiles = {};   // absent is normal (nothing saved yet)
@@ -918,11 +919,11 @@ async function cmdDoctor(cfg) {
         add(qt.ok, qt.installed ? "QEMU installed and working" : "QEMU installed",
             qt.installed ? "QEMU is there but won't run (a brew cleanup probably removed a dependency). Run: brew reinstall qemu" : "Run: brew install qemu");
         add(!VM.exists(cfg) || VM.isRunning(cfg), "WinDinghy VM running", "Start it with: dinghy vm start");
-        if (VM.exists(cfg) && (cfg.vmOnQuit === "save" || cfg.vmIdleAction === "save")) {
+        if (VM.exists(cfg) && !snapshotsOff(cfg) && (cfg.vmOnQuit === "save" || cfg.vmIdleAction === "save")) {
             const sp = VM.spaceCheck(cfg, true);
             add(sp.ok, "enough free space to save the VM's state", sp.message ?? "");
         }
-        if (VM.exists(cfg) && VM.isRunning(cfg) && cfg.vmOnQuit === "save")
+        if (VM.exists(cfg) && VM.isRunning(cfg) && cfg.vmOnQuit === "save" && !snapshotsOff(cfg))
             add(VM.canSaveState(cfg), "running VM can be saved on quit", "It was started by an older WinDinghy; it'll shut down normally once, then saving works from the next start.");
     } else {
         add(fs.existsSync("/Applications/UTM.app"), "UTM installed",
@@ -1327,7 +1328,8 @@ async function vmCreate(cfg, args) {
     G.ps(VM.VM_NAME, "Stop-Computer -Force", { timeout: 30000 });
     for (let i = 0; i < 60 && VM.isRunning(cfg); i++) await new Promise(r => setTimeout(r, 2000));
     VM.stop(cfg, 5);
-    try { VM.snapshotCreate(cfg, "clean-install"); say("    snapshot \"clean-install\" saved (rewind any time: dinghy vm rewind clean-install)"); } catch (e) { say(`    (couldn't save the baseline snapshot: ${e.message})`); }
+    if (snapshotsOff(cfg)) say("    (snapshots are off: no baseline snapshot taken)");
+    else try { VM.snapshotCreate(cfg, "clean-install"); say("    snapshot \"clean-install\" saved (rewind any time: dinghy vm rewind clean-install)"); } catch (e) { say(`    (couldn't save the baseline snapshot: ${e.message})`); }
     VM.start(cfg, {}, { ramMB, cpus });
     if (!await waitFor(() => guestApiUp(cfg), 300, 5000)) throw new Error("The VM didn't come back after the restart. Try: dinghy vm start");
 
@@ -1554,6 +1556,27 @@ async function vmAutoStart(cfg, atLogin) {
     const t = VM.tools();
     if (!t.ok) throw new Error(t.installed ? "Can't auto-start Windows: QEMU is installed but won't run. Try: brew reinstall qemu" : "Can't auto-start Windows: QEMU isn't installed. Run: brew install qemu");
     say(VM.hasState(cfg) ? "Restoring Windows from its saved state..." : "Starting Windows...");
+// Snapshots off (config vmSnapshots): no snapshot is taken and the VM's state is never saved. Existing
+// snapshots stay until the owner deletes them (SAFE-WD-004 and the contract: delete only what you created,
+// and only when asked).
+const SNAPSHOTS_OFF_WARNING = [
+    "Snapshots are off. What changes, and the risks:",
+    "  - When WinDinghy quits (or Windows sits idle), Windows is shut down normally instead of saved. The next start is a full boot, about a minute, not an instant resume.",
+    "  - A normal shutdown asks Windows apps to close. An app that refuses can lose unsaved work, and if Windows hasn't shut down after 90 seconds it is stopped forcibly, which can damage files in Windows.",
+    "  - You can't go back to an earlier state: no \"rewind to clean\" after a bad install or a mistake.",
+    "  - Save your work in Windows before quitting. Turn snapshots back on with: dinghy config vmSnapshots on",
+].join("\n");
+const snapshotsOff = cfg => cfg.vmSnapshots === "off";
+
+// A note about snapshots that are still on disk after switching off (their space isn't freed automatically).
+function snapshotsLeftBehind(cfg) {
+    try {
+        if (!VM.exists(cfg)) return "";
+        const n = VM.snapshotList(cfg).length;
+        return n ? `\n\n${n} existing snapshot${n === 1 ? "" : "s"} still use disk space. Delete with: dinghy vm snapshot-delete <name> (see: dinghy vm snapshots)` : "";
+    } catch { return ""; }
+}
+
     VM.start(cfg);
     if (!await waitFor(() => guestApiUp(cfg), 300, 4000)) throw new Error("Windows started but the guest server didn't answer in 5 minutes.");
     say("Online.");
@@ -1578,7 +1601,10 @@ function vmApplyPower(cfg, action, why) {
         if (VM.isPaused(cfg)) return;
         say(VM.pause(cfg) ? "Paused Windows." : "WARN: couldn't pause the VM."); return;
     }
-    if (action === "save") {
+    if (action === "save" && snapshotsOff(cfg)) {
+        if (why === "save") throw new Error("Snapshots are off, so the VM's state isn't saved. Turn them on with: dinghy config vmSnapshots on");
+        say("Snapshots are off; shutting Windows down normally instead of saving it...");
+    } else if (action === "save") {
         try {
             say("Saving the state of Windows...");
             VM.saveState(cfg);
@@ -1847,6 +1873,7 @@ async function cmdVm(cfg, args) {
             if (!VM.exists(cfg)) { say("No WinDinghy VM yet. Create it with: dinghy vm create"); return; }
             const size = fs.statSync(f.disk).size;
             const saved = VM.hasState(cfg) ? (() => { try { const m = JSON.parse(fs.readFileSync(f.stateMeta, "utf8")); return `saved ${new Date(m.savedAt).toLocaleString()} (${(m.bytes / 1e9).toFixed(1)} GB)`; } catch { return "saved"; } })() : null;
+            if (snapshotsOff(cfg)) throw new Error("Snapshots are off. Turn them on with: dinghy config vmSnapshots on");
             say(`WinDinghy VM: ${VM.isRunning(cfg) ? (VM.isPaused(cfg) ? `paused (pid ${VM.pidOf(cfg)})` : `running (pid ${VM.pidOf(cfg)})`) : (saved ? `stopped, with its state ${saved}` : "stopped")}`);
             const sp = VM.spaceCheck(cfg, true);
             say(`free space: ${sp.free === null ? "unknown" : (sp.free / 1073741824).toFixed(1) + " GB"} (a saved state needs ${(sp.need / 1073741824).toFixed(1)} GB)${sp.ok ? "" : "  <- NOT ENOUGH: saving will fall back to a normal shutdown"}`);
@@ -2502,6 +2529,7 @@ function cmdUpdate() { runUpdater(PROJECT_ROOT); }
 const ADVANCED_KEYS = ["host", "apiPort", "rdpPort", "client", "nativeBin", "vmBackend"];
 
 function cmdConfig(cfg, key, value) {
+    if (key === "vmSnapshots" && value === "off") console.log("\n" + SNAPSHOTS_OFF_WARNING + snapshotsLeftBehind(cfg));
     if (!key) {
         console.log(JSON.stringify(cfg, null, 2));
         console.log(`(config file: ${CONFIG_PATH})`);
@@ -2513,7 +2541,7 @@ function cmdConfig(cfg, key, value) {
         return;
     }
     if (ADVANCED_KEYS.includes(key)) needAdvanced(cfg, `Changing "${key}"`);
-    const enums = { vmAutoStart: ["on", "off"], vmOnQuit: ["save", "shutdown", "keep"], vmIdleAction: ["off", "pause", "save", "shutdown"] };
+    const enums = { vmAutoStart: ["on", "off"], vmOnQuit: ["save", "shutdown", "keep"], vmIdleAction: ["off", "pause", "save", "shutdown"], vmSnapshots: ["on", "off"] };
     checkConfigValue(key, value, { enums, numbers: POWER_NUMBERS });
     cfg[key] = coerceConfigValue(key, value, POWER_NUMBERS);
     saveConfig(cfg);
